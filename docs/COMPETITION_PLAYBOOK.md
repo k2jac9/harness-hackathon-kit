@@ -6,7 +6,7 @@
 - [ ] Ask whether sanitized logs are accepted and what organizers may publish or reuse.
 - [ ] Use a dedicated GitHub repository, account/session, and isolated workspace.
 - [ ] Confirm the repository contains no private dependencies, secrets, datasets, or internal implementation details.
-- [ ] Install the required toolchain and run `./scripts/verify.sh`.
+- [ ] Install the required toolchain and run `bash scripts/verify.sh`.
 - [ ] Prepare a short demo path and a fallback recording or screenshots if permitted.
 
 ## At kickoff
