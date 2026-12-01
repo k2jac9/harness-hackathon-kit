@@ -210,8 +210,12 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn output_overflow_is_detected_and_retained_output_is_bounded() {
-        let result = execute(&plan("/usr/bin/yes", &[]), 2_000, 128);
-        // /usr/bin/yes is not a Podman shim, so container termination is expected
+        let result = execute(
+            &plan("/bin/sh", &["-c", "printf '%02000d' 0; sleep 1"]),
+            2_000,
+            128,
+        );
+        // /bin/sh is not a Podman shim, so container termination is expected
         // to fail closed rather than claiming that a workload was stopped.
         assert!(result.is_err());
     }
