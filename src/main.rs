@@ -1,9 +1,9 @@
 mod artifact_staging;
-mod cgroup_v2;
 mod cgroup_discovery;
-mod host_preflight;
+mod cgroup_v2;
 mod coordination;
 mod event_log;
+mod host_preflight;
 #[allow(dead_code)]
 mod execution_runner;
 #[allow(dead_code)]
