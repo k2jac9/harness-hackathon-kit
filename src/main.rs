@@ -1,5 +1,7 @@
 mod artifact_staging;
 mod cgroup_v2;
+mod cgroup_discovery;
+mod host_preflight;
 mod coordination;
 mod event_log;
 #[allow(dead_code)]
@@ -325,6 +327,35 @@ fn run() -> Result<(), String> {
                 serde_json::to_string_pretty(&progress).map_err(|error| error.to_string())?
             );
         }
+        Some("runner") if args.len() == 6 && args[2] == "preflight" => {
+            let report = host_preflight::run(Path::new(&args[3]), Path::new(&args[4]), Path::new(&args[5]));
+            let output = serde_json::json!({
+                "passed": report.passed(),
+                "checks": report.checks.iter().map(|check| serde_json::json!({
+                    "name": check.name, "passed": check.passed, "detail": check.detail
+                })).collect::<Vec<_>>(),
+                "execution_performed": false
+            });
+            println!("{}", serde_json::to_string_pretty(&output).map_err(|error| error.to_string())?);
+            if !report.passed() { return Err("host preflight failed; execution must remain disabled".into()); }
+        }
+        Some("runner") if args.len() == 5 && args[2] == "cgroup-container" => {
+            let directory = cgroup_discovery::discover(Path::new(&args[3]), &args[4])
+                .map_err(|error| error.to_string())?;
+            let snapshot = cgroup_v2::read_snapshot(&directory).map_err(|error| error.to_string())?;
+            let output = serde_json::json!({
+                "cgroup_directory": directory,
+                "memory_current_bytes": snapshot.memory_current_bytes,
+                "memory_peak_bytes": snapshot.memory_peak_bytes,
+                "process_count_current": snapshot.process_count_current,
+                "cpu_usage_usec": snapshot.cpu_usage_usec,
+                "oom_events": snapshot.oom_events,
+                "oom_kill_events": snapshot.oom_kill_events,
+                "memory_limit_events": snapshot.memory_limit_events,
+                "process_limit_events": snapshot.process_limit_events
+            });
+            println!("{}", serde_json::to_string_pretty(&output).map_err(|error| error.to_string())?);
+        }
         Some("runner") if args.len() == 4 && args[2] == "cgroup-snapshot" => {
             let snapshot =
                 cgroup_v2::read_snapshot(Path::new(&args[3])).map_err(|error| error.to_string())?;
@@ -434,7 +465,7 @@ fn run() -> Result<(), String> {
         }
         _ => {
             return Err(
-                "usage: harness-arena validate <challenge.json> | score <challenge.json> <result.json> | workflow validate <workflow.json> | workflow ready <workflow.json> [events.jsonl] | workflow replay <workflow.json> <events.jsonl> | workflow claim <workflow.json> <events.jsonl> <task_id> <agent_id> | workflow complete <workflow.json> <events.jsonl> <task_id> <agent_id> <evidence_ref...> | workflow fail <workflow.json> <events.jsonl> <task_id> <agent_id> <reason> | workflow db-ready <workflow.json> <db.sqlite> | db-replay <workflow.json> <db.sqlite> | db-claim <workflow.json> <db.sqlite> <task_id> <agent_id> | db-heartbeat <workflow.json> <db.sqlite> <task_id> <agent_id> | db-complete <workflow.json> <db.sqlite> <task_id> <agent_id> <evidence_ref...> | db-fail <workflow.json> <db.sqlite> <task_id> <agent_id> <reason> | adapter mock <request.json> | runner validate <execution-spec.json> | runner cgroup-snapshot <cgroup-v2-directory> | runner plan <execution-spec.json> <podman-absolute-path> <runsc-absolute-path> <seccomp-absolute-path> | runner stage-plan <execution-spec.json> <artifact-source-root> <staging-root> <podman-absolute-path> <runsc-absolute-path> <seccomp-absolute-path> | protocol validate-request <request.json> | protocol validate-response <request.json> <response.json>"
+                "usage: harness-arena validate <challenge.json> | score <challenge.json> <result.json> | workflow validate <workflow.json> | workflow ready <workflow.json> [events.jsonl] | workflow replay <workflow.json> <events.jsonl> | workflow claim <workflow.json> <events.jsonl> <task_id> <agent_id> | workflow complete <workflow.json> <events.jsonl> <task_id> <agent_id> <evidence_ref...> | workflow fail <workflow.json> <events.jsonl> <task_id> <agent_id> <reason> | workflow db-ready <workflow.json> <db.sqlite> | db-replay <workflow.json> <db.sqlite> | db-claim <workflow.json> <db.sqlite> <task_id> <agent_id> | db-heartbeat <workflow.json> <db.sqlite> <task_id> <agent_id> | db-complete <workflow.json> <db.sqlite> <task_id> <agent_id> <evidence_ref...> | db-fail <workflow.json> <db.sqlite> <task_id> <agent_id> <reason> | adapter mock <request.json> | runner validate <execution-spec.json> | runner cgroup-snapshot <cgroup-v2-directory> | runner cgroup-container <podman-absolute-path> <container-name> | runner preflight <podman-absolute-path> <runsc-absolute-path> <seccomp-profile> | runner plan <execution-spec.json> <podman-absolute-path> <runsc-absolute-path> <seccomp-absolute-path> | runner stage-plan <execution-spec.json> <artifact-source-root> <staging-root> <podman-absolute-path> <runsc-absolute-path> <seccomp-absolute-path> | protocol validate-request <request.json> | protocol validate-response <request.json> <response.json>"
                     .into(),
             );
         }
