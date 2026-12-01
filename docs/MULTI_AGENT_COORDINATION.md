@@ -127,3 +127,21 @@ cargo run -- adapter mock examples/protocol/worker-request.json
 ```
 
 This is an interface and test harness, not yet a live provider integration. A production adapter must handle provider timeouts, cancellation, rate limits, idempotency, secret injection, and provider-specific safety controls. Its output still passes through the same protocol validator.
+
+
+## Isolated execution boundary
+
+The execution runner defines a provider-neutral contract for workloads that must run outside the coordinator. An execution specification includes:
+
+- An OCI image pinned by SHA-256 digest; mutable tags are rejected.
+- Direct argument-vector invocation rather than a shell command string. Shell interpreters are rejected as entrypoints.
+- Explicit environment values; credentials must be injected by the trusted backend, not placed in task payloads.
+- Artifact-backed input mounts with unique absolute container targets. Inputs must be mounted read-only by the backend after digest verification.
+- Positive CPU, memory, wall-time, process-count, and output limits.
+- Network policy set to deny by default.
+
+Before dispatch, `execute_isolated` validates the specification and requires the backend to advertise enforcement for immutable images, CPU, memory, wall time, process count, output size, read-only inputs, and network isolation. It then checks the backend's measured result against the requested limits. A backend that cannot provide every capability is rejected before execution.
+
+`UnavailableBackend` intentionally executes nothing and demonstrates fail-closed behavior. The `runner validate` CLI command validates a spec without running it. The test backend is synthetic and exists only to exercise the interface.
+
+**Important security boundary:** capability declarations are assertions made by a backend implementation, not cryptographic proof that it enforces isolation. This repository does not yet include a production sandbox backend. Do not run untrusted code until a backend has been implemented and independently tested against host escape, privilege escalation, resource exhaustion, filesystem access, and network egress. Suitable deployment candidates include a hardened rootless container runtime, gVisor, or a dedicated managed execution service. The coordinator must never mount a host container socket or execute agent-provided shell strings.
