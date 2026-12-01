@@ -131,34 +131,34 @@ pub fn execute(
 }
 
 fn terminate_container(plan: &PodmanRunscPlan) -> bool {
-    let mut command = match Command::new(&plan.executable)
+    let killed = Command::new(&plan.executable)
         .arg("kill")
         .arg(&plan.container_name)
         .envs(plan.environment.iter().cloned())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .spawn()
-    {
-        Ok(child) => child,
-        Err(_) => return false,
-    };
-    let deadline = Instant::now() + Duration::from_secs(2);
+        .status();
+    if !killed.is_ok_and(|status| status.success()) {
+        return false;
+    }
+    // Signal delivery is not proof of termination. Confirm stopped state or
+    // removal by Podman's --rm lifecycle before reporting success.
+    let deadline = Instant::now() + Duration::from_secs(3);
     loop {
-        match command.try_wait() {
-            Ok(Some(status)) => return status.success(),
-            Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(10)),
-            Ok(None) => {
-                let _ = command.kill();
-                let _ = command.wait();
-                return false;
-            }
-            Err(_) => {
-                let _ = command.kill();
-                let _ = command.wait();
-                return false;
-            }
+        let inspect = Command::new(&plan.executable)
+            .args(["inspect", "--format", "{{.State.Running}}", &plan.container_name])
+            .envs(plan.environment.iter().cloned())
+            .stdin(Stdio::null())
+            .output();
+        match inspect {
+            Ok(result) if result.status.success() && String::from_utf8_lossy(&result.stdout).trim() == "false" => return true,
+            Ok(result) if !result.status.success() => return true,
+            Ok(_) => {}
+            Err(_) => return false,
         }
+        if Instant::now() >= deadline { return false; }
+        thread::sleep(Duration::from_millis(20));
     }
 }
 
