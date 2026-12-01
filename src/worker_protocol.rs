@@ -108,7 +108,9 @@ impl ArtifactRef {
                 .bytes()
                 .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
         {
-            return Err("artifact digest must be sha256 followed by 64 lowercase hex characters".into());
+            return Err(
+                "artifact digest must be sha256 followed by 64 lowercase hex characters".into(),
+            );
         }
         if !self.media_type.contains('/')
             || self.media_type.starts_with('/')
@@ -204,7 +206,9 @@ impl WorkerResponse {
         match &self.status {
             WorkerStatus::Succeeded => {
                 if self.output_artifacts.is_empty() && self.evidence.is_empty() {
-                    return Err("successful response must include an output artifact or evidence".into());
+                    return Err(
+                        "successful response must include an output artifact or evidence".into(),
+                    );
                 }
                 if self.error.as_ref().is_some_and(|message| !message.trim().is_empty()) {
                     return Err("successful response must not include an error".into());
@@ -323,7 +327,8 @@ mod tests {
         let mut request = request();
         request.deadline_unix_ms = 100_000;
         let mut response = response();
-        response.finished_at_unix_ms = response.started_at_unix_ms + request.resources.wall_time_ms + 1;
+        response.finished_at_unix_ms =
+            response.started_at_unix_ms + request.resources.wall_time_ms + 1;
         assert!(response.validate(&request).unwrap_err().contains("wall_time_ms"));
     }
 
