@@ -333,6 +333,20 @@ mod tests {
         }
     }
 
+    struct WeakIsolationBackend;
+
+    impl ExecutionBackend for WeakIsolationBackend {
+        fn name(&self) -> &'static str { "weak-isolation-test" }
+        fn capabilities(&self) -> BackendCapabilities {
+            let mut capabilities = TestBackend { measurements: measurements() }.capabilities();
+            capabilities.seccomp_profile = false;
+            capabilities
+        }
+        fn execute(&self, _spec: &ExecutionSpec) -> Result<ExecutionResult, RunnerError> {
+            panic!("backend must not execute when a required capability is missing");
+        }
+    }
+
     fn measurements() -> ExecutionMeasurements {
         ExecutionMeasurements {
             wall_time_ms: 500,
@@ -374,6 +388,14 @@ mod tests {
     fn fails_closed_without_isolation_capabilities() {
         assert_eq!(
             execute_isolated(&UnavailableBackend, &spec()).unwrap_err(),
+            RunnerError::IsolationUnavailable
+        );
+    }
+
+    #[test]
+    fn refuses_backend_missing_one_hardening_capability() {
+        assert_eq!(
+            execute_isolated(&WeakIsolationBackend, &spec()).unwrap_err(),
             RunnerError::IsolationUnavailable
         );
     }
