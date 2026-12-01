@@ -108,3 +108,22 @@ cargo run -- protocol validate-response examples/protocol/worker-request.json ex
 ```
 
 The protocol deliberately contains no provider SDK types, shell commands, executable payloads, credentials, or private orchestration policy. Provider adapters translate their native request/response formats at this boundary. Artifact digests are validated for format here; the artifact store must verify the actual bytes before use. The validator checks reported output size and elapsed wall time against the request limits, but these are still worker-reported values. A future isolated runner must enforce actual CPU, memory, wall time, and output limits at the operating-system or container boundary. This module validates contracts only; it does not dispatch workers or execute untrusted code.
+
+
+## Worker adapter interface
+
+Provider integrations implement the Rust `WorkerAdapter` trait:
+
+- `provider()` returns a stable provider identifier.
+- `execute(&WorkerRequest)` maps the neutral request into a provider call and maps the result back into `WorkerResponse`.
+- `execute_validated` validates the request before dispatch and validates the returned response against the original request before accepting it.
+
+Adapter failures use a structured error kind, message, and retryability flag. Provider-specific SDK objects, credentials, and transport details stay inside the adapter implementation; they do not enter the protocol types.
+
+The included `MockAdapter` is deterministic and performs no network access, model inference, shell execution, or task execution. It exists to exercise the adapter contract:
+
+```bash
+cargo run -- adapter mock examples/protocol/worker-request.json
+```
+
+This is an interface and test harness, not yet a live provider integration. A production adapter must handle provider timeouts, cancellation, rate limits, idempotency, secret injection, and provider-specific safety controls. Its output still passes through the same protocol validator.
