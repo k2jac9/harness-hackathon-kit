@@ -203,4 +203,4 @@ For an already-running container, resolve its cgroup directory through Podman in
 cargo run -- runner cgroup-container /usr/bin/podman <container-name>
 ```
 
-The resolver accepts only a simple container name, requires a unified cgroup v2 entry, resolves paths beneath a cgroup2 mount, and requires the cgroup metrics files. The snapshot is a point-in-time read; it is not yet sampled continuously by the process supervisor or attached to an execution result.
+The resolver accepts only a simple container name, requires a unified cgroup v2 entry, resolves paths beneath a cgroup2 mount, and requires the cgroup metrics files. The supervisor now attempts a cgroup discovery and kernel snapshot every 50 ms while Podman is running. Its result carries the last successful snapshot, including memory and process peaks, current process count, CPU usage and OOM/limit event counters. The snapshot remains optional because very short workloads can exit before a cgroup is observable, and Podman `--rm` may remove the cgroup before the final read. Missing data is never replaced with zero. The runner is still not wired to a public execution command or a production backend.
