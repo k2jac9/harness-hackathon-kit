@@ -1,5 +1,6 @@
 {
   "id": "feature-delivery-v1",
+  "completed_tasks": [],
   "agents": [
     { "id": "planner", "role": "planner" },
     { "id": "builder", "role": "implementer" },
