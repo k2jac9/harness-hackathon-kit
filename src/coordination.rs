@@ -146,6 +146,19 @@ pub fn validate(workflow: &Workflow) -> Result<WorkflowStatus, String> {
                 task.id
             ));
         }
+        if task.role == "testing"
+            && !task.depends_on.iter().any(|dependency| {
+                tasks
+                    .get(dependency.as_str())
+                    .is_some_and(|dependency_task| dependency_task.role == "review")
+            })
+        {
+            return Err(format!(
+                "testing task {} must depend on a review task",
+                task.id
+            ));
+        }
+
         if task.role == "implementation" {
             let reviewer = task.review_by.as_deref().expect("checked above");
             let has_review_gate = workflow.tasks.iter().any(|candidate| {
@@ -323,6 +336,15 @@ mod tests {
         assert!(validate(&flow)
             .unwrap_err()
             .contains("needs a dependent review task"));
+    }
+
+    #[test]
+    fn rejects_testing_before_review() {
+        let mut flow = workflow();
+        flow.tasks[3].depends_on = vec!["build".into()];
+        assert!(validate(&flow)
+            .unwrap_err()
+            .contains("must depend on a review task"));
     }
 
     #[test]
