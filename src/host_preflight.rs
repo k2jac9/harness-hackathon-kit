@@ -67,9 +67,11 @@ pub fn run(podman: &Path, runsc: &Path, seccomp: &Path) -> Report {
     check_subordinate_ids(&mut checks);
 
     let controllers = fs::read_to_string("/sys/fs/cgroup/cgroup.controllers").unwrap_or_default();
-    let cgroups = ["cpu", "memory", "pids"]
-        .iter()
-        .all(|required| controllers.split_whitespace().any(|value| value == *required));
+    let cgroups = ["cpu", "memory", "pids"].iter().all(|required| {
+        controllers
+            .split_whitespace()
+            .any(|value| value == *required)
+    });
     checks.push(Check {
         name: "cgroup v2 controllers",
         passed: cgroups,
@@ -156,8 +158,8 @@ pub fn run(podman: &Path, runsc: &Path, seccomp: &Path) -> Report {
 }
 
 fn executable(checks: &mut Vec<Check>, name: &'static str, path: &Path) {
-    let passed =
-        fs::metadata(path).is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0);
+    let passed = fs::metadata(path)
+        .is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0);
     checks.push(Check {
         name,
         passed,
@@ -188,15 +190,13 @@ fn check_subordinate_ids(checks: &mut Vec<Check>) {
                 .and_then(|line| line.split_whitespace().nth(1)?.parse::<u32>().ok())
         });
     let username = uid.and_then(|uid| {
-        fs::read_to_string("/etc/passwd")
-            .ok()
-            .and_then(|passwd| {
-                passwd.lines().find_map(|line| {
-                    let fields: Vec<_> = line.split(':').collect();
-                    (fields.len() >= 3 && fields[2].parse::<u32>().ok() == Some(uid))
-                        .then(|| fields[0].to_owned())
-                })
+        fs::read_to_string("/etc/passwd").ok().and_then(|passwd| {
+            passwd.lines().find_map(|line| {
+                let fields: Vec<_> = line.split(':').collect();
+                (fields.len() >= 3 && fields[2].parse::<u32>().ok() == Some(uid))
+                    .then(|| fields[0].to_owned())
             })
+        })
     });
     let valid = username.as_deref().is_some_and(|name| {
         has_subordinate_range("/etc/subuid", name) && has_subordinate_range("/etc/subgid", name)
