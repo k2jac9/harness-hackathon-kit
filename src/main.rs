@@ -196,6 +196,15 @@ fn run() -> Result<(), String> {
                 serde_json::to_string_pretty(&ready).map_err(|error| error.to_string())?
             );
         }
+        Some("workflow") if args.len() == 5 && args[2] == "ready" => {
+            let workflow: coordination::Workflow = read_json(&args[3])?;
+            let events = event_log::read_events(Path::new(&args[4]))?;
+            let ready = event_log::ready_tasks(&workflow, &events)?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&ready).map_err(|error| error.to_string())?
+            );
+        }
         Some("workflow") if args.len() == 5 && args[2] == "replay" => {
             let workflow: coordination::Workflow = read_json(&args[3])?;
             let events = event_log::read_events(Path::new(&args[4]))?;
@@ -264,7 +273,7 @@ fn run() -> Result<(), String> {
         }
         _ => {
             return Err(
-                "usage: harness-arena validate <challenge.json> | score <challenge.json> <result.json> | workflow validate <workflow.json> | workflow ready <workflow.json> | workflow replay <workflow.json> <events.jsonl> | workflow claim <workflow.json> <events.jsonl> <task_id> <agent_id> | workflow complete <workflow.json> <events.jsonl> <task_id> <agent_id> <evidence_ref...> | workflow fail <workflow.json> <events.jsonl> <task_id> <agent_id> <reason>"
+                "usage: harness-arena validate <challenge.json> | score <challenge.json> <result.json> | workflow validate <workflow.json> | workflow ready <workflow.json> [events.jsonl] | workflow replay <workflow.json> <events.jsonl> | workflow claim <workflow.json> <events.jsonl> <task_id> <agent_id> | workflow complete <workflow.json> <events.jsonl> <task_id> <agent_id> <evidence_ref...> | workflow fail <workflow.json> <events.jsonl> <task_id> <agent_id> <reason>"
                     .into(),
             );
         }
