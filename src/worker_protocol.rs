@@ -188,7 +188,7 @@ impl WorkerResponse {
             }
             evidence.artifact.validate()?;
         }
-        match self.status {
+        match &self.status {
             WorkerStatus::Succeeded => {
                 if self.output_artifacts.is_empty() && self.evidence.is_empty() {
                     return Err("successful response must include an output artifact or evidence".into());
