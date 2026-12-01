@@ -4,9 +4,9 @@ mod coordination;
 mod event_log;
 #[allow(dead_code)]
 mod execution_runner;
-mod podman_runsc;
 #[allow(dead_code)]
 mod output_capture;
+mod podman_runsc;
 mod sqlite_store;
 mod worker_adapter;
 mod worker_protocol;
@@ -324,8 +324,8 @@ fn run() -> Result<(), String> {
             );
         }
         Some("runner") if args.len() == 4 && args[2] == "cgroup-snapshot" => {
-            let snapshot = cgroup_v2::read_snapshot(Path::new(&args[3]))
-                .map_err(|error| error.to_string())?;
+            let snapshot =
+                cgroup_v2::read_snapshot(Path::new(&args[3])).map_err(|error| error.to_string())?;
             let output = serde_json::json!({
                 "memory_current_bytes": snapshot.memory_current_bytes,
                 "memory_peak_bytes": snapshot.memory_peak_bytes,
@@ -336,7 +336,10 @@ fn run() -> Result<(), String> {
                 "memory_limit_events": snapshot.memory_limit_events,
                 "process_limit_events": snapshot.process_limit_events
             });
-            println!("{}", serde_json::to_string_pretty(&output).map_err(|error| error.to_string())?);
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&output).map_err(|error| error.to_string())?
+            );
         }
         Some("runner") if args.len() == 4 && args[2] == "validate" => {
             let spec: execution_runner::ExecutionSpec = read_json(&args[3])?;

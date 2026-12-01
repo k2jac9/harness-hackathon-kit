@@ -68,14 +68,20 @@ pub fn stage_inputs(
         let relative = artifact_relative_path(&input.artifact_uri)?;
         let source = checked_source(&source_root, &relative)?;
         let source_size = fs::metadata(&source)
-            .map_err(|e| RunnerError::Backend(format!("cannot inspect artifact size: {e}")))?.len();
+            .map_err(|e| RunnerError::Backend(format!("cannot inspect artifact size: {e}")))?
+            .len();
         if source_size > MAX_ARTIFACT_BYTES {
-            return Err(RunnerError::InvalidSpec("artifact exceeds the 512 MiB per-file staging limit".into()));
+            return Err(RunnerError::InvalidSpec(
+                "artifact exceeds the 512 MiB per-file staging limit".into(),
+            ));
         }
-        total_staged_bytes = total_staged_bytes.checked_add(source_size)
+        total_staged_bytes = total_staged_bytes
+            .checked_add(source_size)
             .ok_or_else(|| RunnerError::InvalidSpec("total artifact size overflow".into()))?;
         if total_staged_bytes > MAX_TOTAL_STAGED_BYTES {
-            return Err(RunnerError::InvalidSpec("inputs exceed the 1 GiB total staging limit".into()));
+            return Err(RunnerError::InvalidSpec(
+                "inputs exceed the 1 GiB total staging limit".into(),
+            ));
         }
         let actual = digest_file(&source)?;
         if actual != input.sha256 {
@@ -107,11 +113,16 @@ pub fn stage_inputs(
                 .create_new(true)
                 .open(&destination)
                 .map_err(|e| RunnerError::Backend(format!("cannot create staged artifact: {e}")))?;
-            let copied = std::io::copy(&mut source_file.take(MAX_ARTIFACT_BYTES + 1), &mut destination_file)
-                .map_err(|e| RunnerError::Backend(format!("cannot stage artifact: {e}")))?;
+            let copied = std::io::copy(
+                &mut source_file.take(MAX_ARTIFACT_BYTES + 1),
+                &mut destination_file,
+            )
+            .map_err(|e| RunnerError::Backend(format!("cannot stage artifact: {e}")))?;
             if copied > MAX_ARTIFACT_BYTES {
                 let _ = fs::remove_file(&destination);
-                return Err(RunnerError::InvalidSpec("artifact grew beyond the 512 MiB staging limit".into()));
+                return Err(RunnerError::InvalidSpec(
+                    "artifact grew beyond the 512 MiB staging limit".into(),
+                ));
             }
             destination_file
                 .flush()
@@ -133,9 +144,7 @@ pub fn stage_inputs(
         #[cfg(not(unix))]
         {
             let mut permissions = fs::metadata(&destination)
-                .map_err(|e| {
-                    RunnerError::Backend(format!("cannot inspect staged artifact: {e}"))
-                })?
+                .map_err(|e| RunnerError::Backend(format!("cannot inspect staged artifact: {e}")))?
                 .permissions();
             permissions.set_readonly(true);
             fs::set_permissions(&destination, permissions).map_err(|e| {

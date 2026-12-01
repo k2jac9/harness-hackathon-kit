@@ -53,11 +53,11 @@ impl OutputBudget {
 
     fn observe(&self, count: usize) {
         let count = count as u64;
-        let _ = self.observed_bytes.fetch_update(
-            Ordering::AcqRel,
-            Ordering::Acquire,
-            |total| Some(total.saturating_add(count)),
-        );
+        let _ = self
+            .observed_bytes
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |total| {
+                Some(total.saturating_add(count))
+            });
     }
 }
 
@@ -70,10 +70,7 @@ pub struct CapturedStream {
 /// Drain a stream completely while retaining no more than the shared output
 /// budget. The caller must terminate the workload when budget.exceeded() turns
 /// true; continuing to drain prevents blocked child-process pipes in the meantime.
-pub fn capture_stream<R: Read>(
-    mut reader: R,
-    budget: &OutputBudget,
-) -> io::Result<CapturedStream> {
+pub fn capture_stream<R: Read>(mut reader: R, budget: &OutputBudget) -> io::Result<CapturedStream> {
     let mut retained = Vec::new();
     let mut buffer = [0u8; 8192];
     let mut observed = 0u64;
