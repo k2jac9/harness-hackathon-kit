@@ -1,5 +1,6 @@
 use crate::artifact_staging::StagedInput;
 use crate::execution_runner::{ExecutionSpec, RunnerError};
+use sha2::{Digest, Sha256};
 use std::path::Path;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -7,6 +8,7 @@ pub struct PodmanRunscPlan {
     pub executable: String,
     pub args: Vec<String>,
     pub environment: Vec<(String, String)>,
+    pub container_name: String,
 }
 
 impl PodmanRunscPlan {
@@ -97,12 +99,15 @@ pub fn build_plan_with_staged_inputs(
         }
     }
 
+    let name_digest = Sha256::digest(spec.execution_id.as_bytes());
+    let container_name = format!("harness-{}", hex_prefix(&name_digest, 24));
     let cpu = format!("{:.3}", spec.limits.cpu_millis as f64 / 1000.0);
     let memory = spec.limits.memory_bytes.to_string();
     let timeout_seconds = spec.limits.wall_time_ms.saturating_add(999) / 1000;
     let mut args = vec![
         "run".into(),
         "--rm".into(),
+        format!("--name={container_name}"),
         "--pull=never".into(),
         format!("--runtime={runsc_binary}"),
         "--runtime-flag=network=none".into(),
@@ -140,7 +145,18 @@ pub fn build_plan_with_staged_inputs(
         executable: podman_binary.into(),
         args,
         environment,
+        container_name,
     })
+}
+
+fn hex_prefix(bytes: &[u8], length: usize) -> String {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let mut output = String::with_capacity(length);
+    for byte in bytes.iter().take(length / 2) {
+        output.push(DIGITS[(byte >> 4) as usize] as char);
+        output.push(DIGITS[(byte & 0x0f) as usize] as char);
+    }
+    output
 }
 
 #[cfg(test)]
@@ -181,6 +197,7 @@ mod tests {
         .unwrap();
         for required in [
             "--pull=never",
+            "--pull=never",
             "--runtime=/usr/bin/runsc",
             "--runtime-flag=network=none",
             "--runtime-flag=oci-seccomp",
@@ -202,6 +219,8 @@ mod tests {
                 "missing {required}"
             );
         }
+        assert!(plan.container_name.starts_with("harness-"));
+        assert!(plan.args.iter().any(|arg| arg == &format!("--name={}", plan.container_name)));
         assert_eq!(plan.args.last().unwrap(), "--suite");
     }
 
