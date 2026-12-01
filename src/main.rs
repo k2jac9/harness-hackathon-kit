@@ -3,9 +3,9 @@ mod cgroup_discovery;
 mod cgroup_v2;
 mod coordination;
 mod event_log;
-mod host_preflight;
 #[allow(dead_code)]
 mod execution_runner;
+mod host_preflight;
 #[allow(dead_code)]
 mod output_capture;
 mod podman_runsc;
@@ -364,7 +364,10 @@ fn run() -> Result<(), String> {
                 "memory_limit_events": snapshot.memory_limit_events,
                 "process_limit_events": snapshot.process_limit_events
             });
-            println!("{}", serde_json::to_string_pretty(&output).map_err(|error| error.to_string())?);
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&output).map_err(|error| error.to_string())?
+            );
         }
         Some("runner") if args.len() == 4 && args[2] == "cgroup-snapshot" => {
             let snapshot =
