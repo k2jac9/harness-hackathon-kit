@@ -101,8 +101,9 @@ pub fn validate(workflow: &Workflow) -> Result<WorkflowStatus, String> {
         }
     }
 
-    let mut queue: VecDeque<&str> = indegree.iter()
-        .filter_map(|(id, degree)| if *degree == 0 { Some(*id) } else { None })
+    let mut queue: VecDeque<&str> = workflow.tasks.iter()
+        .filter(|task| indegree.get(task.id.as_str()) == Some(&0))
+        .map(|task| task.id.as_str())
         .collect();
     let initially_ready: Vec<String> = queue.iter().map(|id| (*id).to_string()).collect();
     let mut order = Vec::with_capacity(workflow.tasks.len());
