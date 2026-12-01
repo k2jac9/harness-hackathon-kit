@@ -319,6 +319,7 @@ mod tests {
     fn rejects_missing_review_task_gate() {
         let mut flow = workflow();
         flow.tasks.remove(2);
+        flow.tasks[2].depends_on = vec!["build".into()];
         assert!(validate(&flow)
             .unwrap_err()
             .contains("needs a dependent review task"));
