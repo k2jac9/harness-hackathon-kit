@@ -183,7 +183,7 @@ impl WorkflowStore {
         Self::reconcile_expired_leases(&transaction, workflow)?;
 
         let existing = Self::load_events(&transaction, &workflow.id)?;
-        let current = event_log::replay_events(workflow, &existing)?;
+        event_log::replay_events(workflow, &existing)?;
         match kind {
             EventKind::Claimed => {
                 let lease: Option<(String, i64)> = transaction
@@ -259,7 +259,6 @@ impl WorkflowStore {
             }
         }
 
-        let _ = current;
         transaction
             .commit()
             .map_err(|error| format!("commit workflow event: {error}"))?;
@@ -474,6 +473,52 @@ mod tests {
         assert_eq!(reopened.ready_tasks(&workflow).unwrap(), vec!["build"]);
 
         drop(reopened);
+        drop(store);
+        let _ = fs::remove_file(&path);
+        let _ = fs::remove_file(path.with_extension("db-wal"));
+        let _ = fs::remove_file(path.with_extension("db-shm"));
+    }
+
+    #[test]
+    fn heartbeat_extends_active_lease() {
+        let path = database_path();
+        let workflow = workflow();
+        let store = WorkflowStore::open(&path).unwrap();
+        store.claim(&workflow, "plan", "p").unwrap();
+        let expiry = store.heartbeat(&workflow, "plan", "p").unwrap();
+        assert!(expiry > WorkflowStore::now_ms().unwrap());
+        assert!(store.complete(&workflow, "plan", "p", vec!["artifact://plan.md".into()]).is_ok());
+        drop(store);
+        let _ = fs::remove_file(&path);
+        let _ = fs::remove_file(path.with_extension("db-wal"));
+        let _ = fs::remove_file(path.with_extension("db-shm"));
+    }
+
+    #[test]
+    fn expired_lease_is_failed_and_task_becomes_claimable() {
+        let path = database_path();
+        let workflow = workflow();
+        let store = WorkflowStore::open(&path).unwrap();
+        store.claim(&workflow, "plan", "p").unwrap();
+        let connection = store.connect().unwrap();
+        connection
+            .execute(
+                "UPDATE task_leases SET expires_at_ms = 0
+                 WHERE workflow_id = ?1 AND task_id = ?2",
+                params![workflow.id, "plan"],
+            )
+            .unwrap();
+        drop(connection);
+
+        assert_eq!(store.ready_tasks(&workflow).unwrap(), vec!["plan"]);
+        let progress = store.replay(&workflow).unwrap();
+        assert_eq!(progress.tasks["plan"].status, "failed");
+        assert_eq!(
+            progress.tasks["plan"].note.as_deref(),
+            Some("lease expired before task completion")
+        );
+        assert!(store.claim(&workflow, "plan", "p").is_ok());
+
         drop(store);
         let _ = fs::remove_file(&path);
         let _ = fs::remove_file(path.with_extension("db-wal"));
