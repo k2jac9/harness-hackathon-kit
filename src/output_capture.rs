@@ -39,7 +39,7 @@ impl OutputBudget {
         let requested = requested as u64;
         let previous = self
             .stored_bytes
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |used| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |used| {
                 let available = self.limit.saturating_sub(used);
                 Some(used.saturating_add(requested.min(available)))
             })
@@ -55,7 +55,7 @@ impl OutputBudget {
         let count = count as u64;
         let _ = self
             .observed_bytes
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |total| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |total| {
                 Some(total.saturating_add(count))
             });
     }
