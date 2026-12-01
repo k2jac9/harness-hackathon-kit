@@ -134,6 +134,7 @@ mod tests {
         fs::write(path.join("memory.current"), "4096\n").unwrap();
         fs::write(path.join("memory.peak"), "8192\n").unwrap();
         fs::write(path.join("pids.current"), "3\n").unwrap();
+        fs::write(path.join("pids.peak"), "5\n").unwrap();
         fs::write(
             path.join("cpu.stat"),
             "usage_usec 2500\nuser_usec 1800\nsystem_usec 700\n",
