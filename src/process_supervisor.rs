@@ -87,8 +87,7 @@ pub fn execute(
                 let _ = join_capture(stdout_reader, "stdout");
                 let _ = join_capture(stderr_reader, "stderr");
                 return Err(RunnerError::Backend(
-                    "output limit exceeded and container termination could not be confirmed"
-                        .into(),
+                    "output limit exceeded and container termination could not be confirmed".into(),
                 ));
             }
             break status;
@@ -192,8 +191,12 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn captures_both_streams_and_exit_code() {
-        let result = execute(&plan("/bin/sh", &["-c", "printf out; printf err >&2; exit 7"]), 2_000, 64)
-            .unwrap();
+        let result = execute(
+            &plan("/bin/sh", &["-c", "printf out; printf err >&2; exit 7"]),
+            2_000,
+            64,
+        )
+        .unwrap();
         assert_eq!(result.exit_code, Some(7));
         assert_eq!(result.stdout.bytes, b"out");
         assert_eq!(result.stderr.bytes, b"err");
