@@ -13,13 +13,7 @@ pub struct PodmanRunscPlan {
 impl PodmanRunscPlan {
     /// A redacted view suitable for CLI output and logs.
     pub fn redacted_args(&self) -> Vec<String> {
-        let mut args = self.args.clone();
-        for arg in &mut args {
-            if let Some((key, _)) = arg.strip_prefix("--env=").and_then(|v| v.split_once('=')) {
-                *arg = format!("--env={key}=<redacted>");
-            }
-        }
-        args
+        self.args.clone()
     }
 }
 
@@ -74,7 +68,7 @@ pub fn build_plan(
     ];
     let mut environment = Vec::with_capacity(spec.env.len());
     for (key, value) in &spec.env {
-        args.push(format!("--env={key}={value}"));
+        args.push(format!("--env={key}"));
         environment.push((key.clone(), value.clone()));
     }
     args.push(spec.image.clone());
@@ -159,7 +153,7 @@ mod tests {
     fn redacts_environment_values_from_logs() {
         let plan = build_plan(&spec(), "/usr/bin/podman", "/usr/bin/runsc", "/etc/harness/seccomp.json").unwrap();
         let redacted = plan.redacted_args();
-        assert!(redacted.iter().any(|arg| arg == "--env=TOKEN=<redacted>"));
+        assert!(redacted.iter().any(|arg| arg == "--env=TOKEN"));
         assert!(!redacted.iter().any(|arg| arg.contains("secret")));
         assert!(plan.environment.iter().any(|(key, value)| key == "TOKEN" && value == "secret"));
     }
