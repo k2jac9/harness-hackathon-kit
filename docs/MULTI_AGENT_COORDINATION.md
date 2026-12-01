@@ -151,3 +151,22 @@ cargo run -- runner plan examples/execution/no-input-spec.json /usr/bin/podman /
 The plan includes digest-pinned local images, gVisor OCI runtime selection, gVisor network isolation and OCI seccomp, Podman network denial, read-only root filesystem, non-root UID/GID, automatic user namespace, dropped capabilities, no-new-privileges, CPU/memory/PID limits, and a wall-time timeout. Environment values are redacted in CLI output. The plan command does not execute workloads or probe the host. Artifact staging, bounded output capture, authoritative resource measurement, backend preflight, and an audited production dispatch path are still outstanding. Do not treat this plan as a production backend or pass untrusted workloads to it.
 
 **Important security boundary:** capability declarations are assertions made by a backend implementation, not cryptographic proof that it enforces isolation. This repository does not yet include a production sandbox backend. Do not run untrusted code until a backend has been implemented and independently tested against host escape, privilege escalation, resource exhaustion, filesystem access, namespace isolation, seccomp enforcement, and network egress. Suitable deployment candidates include a hardened rootless container runtime, gVisor, or a dedicated managed execution service. The coordinator must never mount a host container socket or execute agent-provided shell strings.
+
+
+### Verified artifact staging
+
+Artifact-bearing specs must use `runner stage-plan`, not `runner plan`. The staging layer accepts only normalized `artifact://` paths beneath an administrator-controlled source root. It rejects traversal, encoded path syntax, symlinks, non-regular files, and digest mismatches. Verified bytes are copied beneath a private per-execution staging directory, re-hashed after copying, and made read-only before the launch plan receives a bind mount. The planner checks that each mount remains beneath the supplied staging root and emits read-only, private bind mounts.
+
+Example:
+
+```sh
+cargo run -- runner stage-plan \
+  examples/execution/spec.json \
+  /var/lib/harness/artifacts \
+  /var/lib/harness/staging \
+  /usr/bin/podman \
+  /usr/bin/runsc \
+  /etc/harness-arena/seccomp.json
+```
+
+This command stages files and prints a launch plan; it does not start Podman or execute the workload. The source and staging roots must be provisioned and writable only by the trusted runner service. Output collection, bounded streaming capture, authoritative cgroup measurements, host preflight, and audited execution dispatch remain outstanding. The launch plan is not yet a production sandbox.
