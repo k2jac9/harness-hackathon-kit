@@ -106,7 +106,7 @@ pub fn stage_inputs(
                 ));
             }
         } else {
-            let mut source_file = File::open(&source)
+            let source_file = File::open(&source)
                 .map_err(|e| RunnerError::Backend(format!("cannot open artifact: {e}")))?;
             let mut destination_file = OpenOptions::new()
                 .write(true)
