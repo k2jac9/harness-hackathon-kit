@@ -320,7 +320,8 @@ mod tests {
 
     #[test]
     fn rejects_execution_longer_than_wall_time_limit() {
-        let request = request();
+        let mut request = request();
+        request.deadline_unix_ms = 100_000;
         let mut response = response();
         response.finished_at_unix_ms = response.started_at_unix_ms + request.resources.wall_time_ms + 1;
         assert!(response.validate(&request).unwrap_err().contains("wall_time_ms"));
