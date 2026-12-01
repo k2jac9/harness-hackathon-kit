@@ -220,7 +220,10 @@ mod tests {
             );
         }
         assert!(plan.container_name.starts_with("harness-"));
-        assert!(plan.args.iter().any(|arg| arg == &format!("--name={}", plan.container_name)));
+        assert!(plan
+            .args
+            .iter()
+            .any(|arg| arg == &format!("--name={}", plan.container_name)));
         assert_eq!(plan.args.last().unwrap(), "--suite");
     }
 
