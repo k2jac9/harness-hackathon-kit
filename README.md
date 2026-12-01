@@ -11,7 +11,7 @@ Requirements: stable Rust toolchain, Git, and (optionally) Docker.
 ```bash
 git clone https://github.com/k2jac9/harness-hackathon-kit.git
 cd harness-hackathon-kit
-./scripts/verify.sh
+bash scripts/verify.sh
 ```
 
 Start from the task brief in [templates/TASK_BRIEF.md](templates/TASK_BRIEF.md). Keep the implementation small, make requirements testable, and run verification after every meaningful change.
