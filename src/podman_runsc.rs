@@ -62,7 +62,7 @@ pub fn build_plan(
         "--read-only".into(),
         "--read-only-tmpfs=false".into(),
         "--user=65534:65534".into(),
-        "--userns=auto".into(),
+        "--userns=auto:size=65536".into(),
         "--cap-drop=ALL".into(),
         "--security-opt=no-new-privileges".into(),
         format!("--security-opt=seccomp={seccomp_profile}"),
