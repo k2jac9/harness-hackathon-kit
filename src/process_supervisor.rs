@@ -4,7 +4,7 @@ use crate::{
     podman_runsc::PodmanRunscPlan,
 };
 use std::{
-    process::{Child, Command, ExitStatus, Stdio},
+    process::{Command, ExitStatus, Stdio},
     sync::Arc,
     thread,
     time::{Duration, Instant},
