@@ -92,10 +92,7 @@ impl WorkflowStore {
         i64::try_from(elapsed.as_millis()).map_err(|_| "system clock overflow".to_string())
     }
 
-    fn insert_event(
-        transaction: &Transaction<'_>,
-        event: &WorkflowEvent,
-    ) -> Result<(), String> {
+    fn insert_event(transaction: &Transaction<'_>, event: &WorkflowEvent) -> Result<(), String> {
         let event_json =
             serde_json::to_string(event).map_err(|error| format!("encode event: {error}"))?;
         let sequence = i64::try_from(event.sequence)
@@ -265,7 +262,12 @@ impl WorkflowStore {
         Ok(progress)
     }
 
-    pub fn heartbeat(&self, workflow: &Workflow, task_id: &str, agent_id: &str) -> Result<i64, String> {
+    pub fn heartbeat(
+        &self,
+        workflow: &Workflow,
+        task_id: &str,
+        agent_id: &str,
+    ) -> Result<i64, String> {
         let mut connection = self.connect()?;
         let transaction = connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -487,7 +489,9 @@ mod tests {
         store.claim(&workflow, "plan", "p").unwrap();
         let expiry = store.heartbeat(&workflow, "plan", "p").unwrap();
         assert!(expiry > WorkflowStore::now_ms().unwrap());
-        assert!(store.complete(&workflow, "plan", "p", vec!["artifact://plan.md".into()]).is_ok());
+        assert!(store
+            .complete(&workflow, "plan", "p", vec!["artifact://plan.md".into()])
+            .is_ok());
         drop(store);
         let _ = fs::remove_file(&path);
         let _ = fs::remove_file(path.with_extension("db-wal"));
