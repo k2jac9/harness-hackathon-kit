@@ -5,6 +5,7 @@ pub struct CgroupV2Snapshot {
     pub memory_current_bytes: u64,
     pub memory_peak_bytes: u64,
     pub process_count_current: u64,
+    pub process_count_peak: u64,
     pub cpu_usage_usec: u64,
     pub oom_events: u64,
     pub oom_kill_events: u64,
@@ -44,6 +45,7 @@ pub fn read_snapshot(directory: &Path) -> Result<CgroupV2Snapshot, CgroupReadErr
     let memory_current = read_number(directory, "memory.current")?;
     let memory_peak = read_number(directory, "memory.peak")?;
     let process_count = read_number(directory, "pids.current")?;
+    let process_count_peak = read_number(directory, "pids.peak")?;
     let cpu = read_key_values(directory, "cpu.stat")?;
     let memory_events = read_key_values(directory, "memory.events")?;
     let process_events = read_key_values(directory, "pids.events")?;
@@ -52,6 +54,7 @@ pub fn read_snapshot(directory: &Path) -> Result<CgroupV2Snapshot, CgroupReadErr
         memory_current_bytes: memory_current,
         memory_peak_bytes: memory_peak,
         process_count_current: process_count,
+        process_count_peak,
         cpu_usage_usec: required(&cpu, "cpu.stat", "usage_usec")?,
         oom_events: required(&memory_events, "memory.events", "oom")?,
         oom_kill_events: required(&memory_events, "memory.events", "oom_kill")?,
@@ -151,6 +154,7 @@ mod tests {
         let snapshot = read_snapshot(&path).unwrap();
         assert_eq!(snapshot.memory_peak_bytes, 8192);
         assert_eq!(snapshot.process_count_current, 3);
+        assert_eq!(snapshot.process_count_peak, 5);
         assert_eq!(snapshot.cpu_usage_usec, 2500);
         assert_eq!(snapshot.memory_limit_events, 1);
         fs::remove_dir_all(path).unwrap();
