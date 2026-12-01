@@ -238,6 +238,31 @@ pub fn read_events(path: &Path) -> Result<Vec<WorkflowEvent>, String> {
         .collect()
 }
 
+pub fn ready_tasks(
+    workflow: &Workflow,
+    events: &[WorkflowEvent],
+) -> Result<Vec<String>, String> {
+    let progress = replay_events(workflow, events)?;
+    Ok(workflow
+        .tasks
+        .iter()
+        .filter(|task| {
+            let state = progress
+                .tasks
+                .get(&task.id)
+                .expect("task progress initialized");
+            (state.status == "pending" || state.status == "failed")
+                && task.depends_on.iter().all(|dependency| {
+                    progress
+                        .tasks
+                        .get(dependency)
+                        .is_some_and(|dependency_state| dependency_state.status == "completed")
+                })
+        })
+        .map(|task| task.id.clone())
+        .collect())
+}
+
 pub fn append_event(
     path: &Path,
     workflow: &Workflow,
@@ -411,6 +436,14 @@ mod tests {
         assert!(replay_events(&workflow(), &events)
             .unwrap_err()
             .contains("sequence mismatch"));
+    }
+
+    #[test]
+    fn event_frontier_advances_after_evidence_backed_completion() {
+        let mut completed = event(2, "plan", "p", EventKind::Completed);
+        completed.evidence_refs = vec!["artifact://plan.md".into()];
+        let events = vec![event(1, "plan", "p", EventKind::Claimed), completed];
+        assert_eq!(ready_tasks(&workflow(), &events).unwrap(), vec!["build"]);
     }
 
     #[test]
