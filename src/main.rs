@@ -1,3 +1,5 @@
+mod coordination;
+
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},
@@ -179,6 +181,16 @@ fn run() -> Result<(), String> {
             validate(&challenge)?;
             println!("Challenge {} is valid.", challenge.id);
         }
+        Some("workflow") if args.len() == 4 && args[2] == "validate" => {
+            let workflow: coordination::Workflow = read_json(&args[3])?;
+            let status = coordination::validate(&workflow)?;
+            println!("{}", serde_json::to_string_pretty(&status).map_err(|error| error.to_string())?);
+        }
+        Some("workflow") if args.len() == 4 && args[2] == "ready" => {
+            let workflow: coordination::Workflow = read_json(&args[3])?;
+            let ready = coordination::ready_tasks(&workflow)?;
+            println!("{}", serde_json::to_string_pretty(&ready).map_err(|error| error.to_string())?);
+        }
         Some("score") if args.len() == 4 => {
             let challenge: Challenge = read_json(&args[2])?;
             let result: RunResult = read_json(&args[3])?;
@@ -190,7 +202,7 @@ fn run() -> Result<(), String> {
         }
         _ => {
             return Err(
-                "usage: harness-arena validate <challenge.json> | score <challenge.json> <result.json>"
+                "usage: harness-arena validate <challenge.json> | score <challenge.json> <result.json> | workflow validate <workflow.json> | workflow ready <workflow.json>"
                     .into(),
             );
         }
