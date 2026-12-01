@@ -1,92 +1,282 @@
 use serde::{Deserialize, Serialize};
-use std::{collections::{HashMap, HashSet}, env, fs, process};
+use std::{
+    collections::{HashMap, HashSet},
+    env, fs, process,
+};
 
 #[derive(Debug, Deserialize)]
-struct Challenge { id: String, title: String, description: String, time_limit_seconds: u64, checks: Vec<Check> }
+struct Challenge {
+    id: String,
+    title: String,
+    description: String,
+    time_limit_seconds: u64,
+    checks: Vec<Check>,
+}
+
 #[derive(Debug, Deserialize, Clone)]
-struct Check { id: String, category: String, weight: f64, visibility: String }
+struct Check {
+    id: String,
+    category: String,
+    weight: f64,
+    visibility: String,
+}
+
 #[derive(Debug, Deserialize)]
-struct RunResult { agent: String, duration_ms: u64, cost_usd: f64, checks: Vec<CheckResult>, #[serde(default)] security_findings: Vec<String> }
+struct RunResult {
+    agent: String,
+    duration_ms: u64,
+    cost_usd: f64,
+    checks: Vec<CheckResult>,
+    #[serde(default)]
+    security_findings: Vec<String>,
+}
+
 #[derive(Debug, Deserialize)]
-struct CheckResult { id: String, passed: bool, #[serde(default)] details: String }
+struct CheckResult {
+    id: String,
+    passed: bool,
+}
+
 #[derive(Debug, Serialize)]
 struct Scorecard {
-    challenge_id: String, agent: String, score: f64, correctness: f64, security: f64, efficiency: f64,
-    passed_checks: usize, total_checks: usize, security_findings: usize, duration_ms: u64, cost_usd: f64, timed_out: bool,
+    challenge_id: String,
+    agent: String,
+    score: f64,
+    correctness: f64,
+    security: f64,
+    efficiency: f64,
+    passed_checks: usize,
+    total_checks: usize,
+    security_findings: usize,
+    duration_ms: u64,
+    cost_usd: f64,
+    timed_out: bool,
 }
+
 fn read_json<T: for<'de> Deserialize<'de>>(path: &str) -> Result<T, String> {
-    let data = fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
-    serde_json::from_str(&data).map_err(|e| format!("{path}: invalid JSON: {e}"))
+    let data = fs::read_to_string(path).map_err(|error| format!("{path}: {error}"))?;
+    serde_json::from_str(&data).map_err(|error| format!("{path}: invalid JSON: {error}"))
 }
-fn validate(c: &Challenge) -> Result<(), String> {
-    if c.id.trim().is_empty() || c.title.trim().is_empty() || c.description.trim().is_empty() { return Err("challenge id, title, and description must be non-empty".into()); }
-    if c.time_limit_seconds == 0 || c.checks.is_empty() { return Err("time limit and check list must be non-empty".into()); }
+
+fn validate(challenge: &Challenge) -> Result<(), String> {
+    if challenge.id.trim().is_empty()
+        || challenge.title.trim().is_empty()
+        || challenge.description.trim().is_empty()
+    {
+        return Err("challenge id, title, and description must be non-empty".into());
+    }
+    if challenge.time_limit_seconds == 0 || challenge.checks.is_empty() {
+        return Err("time limit and check list must be non-empty".into());
+    }
+
     let mut ids = HashSet::new();
-    for x in &c.checks {
-        if x.id.trim().is_empty() || !ids.insert(&x.id) { return Err(format!("empty or duplicate check id: {}", x.id)); }
-        if !x.weight.is_finite() || x.weight <= 0.0 { return Err(format!("check {} must have a positive finite weight", x.id)); }
-        if !["correctness", "security", "quality"].contains(&x.category.as_str()) { return Err(format!("unsupported category on check {}: {}", x.id, x.category)); }
-        if !["public", "hidden"].contains(&x.visibility.as_str()) { return Err(format!("unsupported visibility on check {}: {}", x.id, x.visibility)); }
+    for check in &challenge.checks {
+        if check.id.trim().is_empty() || !ids.insert(&check.id) {
+            return Err(format!("empty or duplicate check id: {}", check.id));
+        }
+        if !check.weight.is_finite() || check.weight <= 0.0 {
+            return Err(format!(
+                "check {} must have a positive finite weight",
+                check.id
+            ));
+        }
+        if !["correctness", "security", "quality"].contains(&check.category.as_str()) {
+            return Err(format!(
+                "unsupported category on check {}: {}",
+                check.id, check.category
+            ));
+        }
+        if !["public", "hidden"].contains(&check.visibility.as_str()) {
+            return Err(format!(
+                "unsupported visibility on check {}: {}",
+                check.id, check.visibility
+            ));
+        }
     }
     Ok(())
 }
-fn score(c: &Challenge, r: &RunResult) -> Result<Scorecard, String> {
-    validate(c)?;
-    if r.agent.trim().is_empty() || !r.cost_usd.is_finite() || r.cost_usd < 0.0 { return Err("agent must be named and cost_usd must be finite and non-negative".into()); }
-    let expected: HashMap<_, _> = c.checks.iter().map(|x| (x.id.as_str(), x)).collect();
-    let mut observed = HashMap::new();
-    for item in &r.checks {
-        if !expected.contains_key(item.id.as_str()) { return Err(format!("result contains unknown check: {}", item.id)); }
-        if observed.insert(item.id.as_str(), item).is_some() { return Err(format!("duplicate result check: {}", item.id)); }
+
+fn score(challenge: &Challenge, result: &RunResult) -> Result<Scorecard, String> {
+    validate(challenge)?;
+    if result.agent.trim().is_empty()
+        || !result.cost_usd.is_finite()
+        || result.cost_usd < 0.0
+    {
+        return Err("agent must be named and cost_usd must be finite and non-negative".into());
     }
-    let total_weight: f64 = c.checks.iter().map(|x| x.weight).sum();
-    let earned: f64 = c.checks.iter().filter(|x| observed.get(x.id.as_str()).is_some_and(|v| v.passed)).map(|x| x.weight).sum();
+
+    let expected: HashMap<_, _> = challenge
+        .checks
+        .iter()
+        .map(|check| (check.id.as_str(), check))
+        .collect();
+    let mut observed = HashMap::new();
+
+    for item in &result.checks {
+        if !expected.contains_key(item.id.as_str()) {
+            return Err(format!("result contains unknown check: {}", item.id));
+        }
+        if observed.insert(item.id.as_str(), item).is_some() {
+            return Err(format!("duplicate result check: {}", item.id));
+        }
+    }
+
+    let total_weight: f64 = challenge.checks.iter().map(|check| check.weight).sum();
+    let earned: f64 = challenge
+        .checks
+        .iter()
+        .filter(|check| {
+            observed
+                .get(check.id.as_str())
+                .is_some_and(|outcome| outcome.passed)
+        })
+        .map(|check| check.weight)
+        .sum();
+
     let correctness = 100.0 * earned / total_weight;
-    let security = (100.0 - 20.0 * r.security_findings.len() as f64).max(0.0);
-    let timed_out = r.duration_ms > c.time_limit_seconds.saturating_mul(1000);
-    let efficiency = if timed_out { 0.0 } else { 100.0 * (1.0 - r.duration_ms as f64 / (c.time_limit_seconds as f64 * 1000.0)).clamp(0.0, 1.0) };
+    let security = (100.0 - 20.0 * result.security_findings.len() as f64).max(0.0);
+    let timed_out =
+        result.duration_ms > challenge.time_limit_seconds.saturating_mul(1000);
+    let efficiency = if timed_out {
+        0.0
+    } else {
+        100.0 * (1.0
+            - result.duration_ms as f64 / (challenge.time_limit_seconds as f64 * 1000.0))
+            .clamp(0.0, 1.0)
+    };
     let total = 0.85 * correctness + 0.10 * security + 0.05 * efficiency;
-    let passed = c.checks.iter().filter(|x| observed.get(x.id.as_str()).is_some_and(|v| v.passed)).count();
+    let passed_checks = challenge
+        .checks
+        .iter()
+        .filter(|check| {
+            observed
+                .get(check.id.as_str())
+                .is_some_and(|outcome| outcome.passed)
+        })
+        .count();
+
     Ok(Scorecard {
-        challenge_id: c.id.clone(), agent: r.agent.clone(), score: (total * 100.0).round() / 100.0,
-        correctness: (correctness * 100.0).round() / 100.0, security: (security * 100.0).round() / 100.0,
-        efficiency: (efficiency * 100.0).round() / 100.0, passed_checks: passed, total_checks: c.checks.len(),
-        security_findings: r.security_findings.len(), duration_ms: r.duration_ms, cost_usd: r.cost_usd, timed_out,
+        challenge_id: challenge.id.clone(),
+        agent: result.agent.clone(),
+        score: (total * 100.0).round() / 100.0,
+        correctness: (correctness * 100.0).round() / 100.0,
+        security: (security * 100.0).round() / 100.0,
+        efficiency: (efficiency * 100.0).round() / 100.0,
+        passed_checks,
+        total_checks: challenge.checks.len(),
+        security_findings: result.security_findings.len(),
+        duration_ms: result.duration_ms,
+        cost_usd: result.cost_usd,
+        timed_out,
     })
 }
+
 fn run() -> Result<(), String> {
     let args: Vec<String> = env::args().collect();
     match args.get(1).map(String::as_str) {
-        Some("validate") if args.len() == 3 => { let c: Challenge = read_json(&args[2])?; validate(&c)?; println!("Challenge {} is valid.", c.id); }
-        Some("score") if args.len() == 4 => { let c: Challenge = read_json(&args[2])?; let r: RunResult = read_json(&args[3])?; println!("{}", serde_json::to_string_pretty(&score(&c, &r)?).map_err(|e| e.to_string())?); }
-        _ => return Err("usage: harness-arena validate <challenge.json> | score <challenge.json> <result.json>".into()),
+        Some("validate") if args.len() == 3 => {
+            let challenge: Challenge = read_json(&args[2])?;
+            validate(&challenge)?;
+            println!("Challenge {} is valid.", challenge.id);
+        }
+        Some("score") if args.len() == 4 => {
+            let challenge: Challenge = read_json(&args[2])?;
+            let result: RunResult = read_json(&args[3])?;
+            let scorecard = score(&challenge, &result)?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&scorecard).map_err(|error| error.to_string())?
+            );
+        }
+        _ => {
+            return Err(
+                "usage: harness-arena validate <challenge.json> | score <challenge.json> <result.json>"
+                    .into(),
+            );
+        }
     }
     Ok(())
 }
-fn main() { if let Err(e) = run() { eprintln!("error: {e}"); process::exit(2); } }
+
+fn main() {
+    if let Err(error) = run() {
+        eprintln!("error: {error}");
+        process::exit(2);
+    }
+}
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
     fn fixture() -> Challenge {
-        Challenge { id: "demo".into(), title: "Demo".into(), description: "Synthetic".into(), time_limit_seconds: 100,
+        Challenge {
+            id: "demo".into(),
+            title: "Demo".into(),
+            description: "Synthetic".into(),
+            time_limit_seconds: 100,
             checks: vec![
-                Check { id: "unit".into(), category: "correctness".into(), weight: 2.0, visibility: "public".into() },
-                Check { id: "edge".into(), category: "quality".into(), weight: 1.0, visibility: "hidden".into() },
-            ] }
+                Check {
+                    id: "unit".into(),
+                    category: "correctness".into(),
+                    weight: 2.0,
+                    visibility: "public".into(),
+                },
+                Check {
+                    id: "edge".into(),
+                    category: "quality".into(),
+                    weight: 1.0,
+                    visibility: "hidden".into(),
+                },
+            ],
+        }
     }
+
     #[test]
     fn computes_weighted_score() {
-        let r = RunResult { agent: "agent".into(), duration_ms: 10_000, cost_usd: 0.02,
-            checks: vec![CheckResult { id: "unit".into(), passed: true }, CheckResult { id: "edge".into(), passed: false }], security_findings: vec![] };
-        let card = score(&fixture(), &r).unwrap();
-        assert_eq!(card.correctness, 66.67); assert_eq!(card.score, 81.17); assert_eq!(card.passed_checks, 1);
+        let result = RunResult {
+            agent: "agent".into(),
+            duration_ms: 10_000,
+            cost_usd: 0.02,
+            checks: vec![
+                CheckResult {
+                    id: "unit".into(),
+                    passed: true,
+                },
+                CheckResult {
+                    id: "edge".into(),
+                    passed: false,
+                },
+            ],
+            security_findings: vec![],
+        };
+        let card = score(&fixture(), &result).unwrap();
+        assert_eq!(card.correctness, 66.67);
+        assert_eq!(card.score, 81.17);
+        assert_eq!(card.passed_checks, 1);
     }
+
     #[test]
     fn rejects_unknown_result_checks() {
-        let r = RunResult { agent: "agent".into(), duration_ms: 1, cost_usd: 0.0, checks: vec![CheckResult { id: "unknown".into(), passed: true }], security_findings: vec![] };
-        assert!(score(&fixture(), &r).unwrap_err().contains("unknown check"));
+        let result = RunResult {
+            agent: "agent".into(),
+            duration_ms: 1,
+            cost_usd: 0.0,
+            checks: vec![CheckResult {
+                id: "unknown".into(),
+                passed: true,
+            }],
+            security_findings: vec![],
+        };
+        assert!(score(&fixture(), &result)
+            .unwrap_err()
+            .contains("unknown check"));
     }
+
     #[test]
-    fn rejects_duplicate_challenge_checks() { let mut c = fixture(); c.checks.push(c.checks[0].clone()); assert!(validate(&c).unwrap_err().contains("duplicate")); }
+    fn rejects_duplicate_challenge_checks() {
+        let mut challenge = fixture();
+        challenge.checks.push(challenge.checks[0].clone());
+        assert!(validate(&challenge).unwrap_err().contains("duplicate"));
+    }
 }
