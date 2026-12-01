@@ -1,7 +1,9 @@
 mod artifact_staging;
+#[allow(dead_code)]
 mod cgroup_v2;
 mod coordination;
 mod event_log;
+#[allow(dead_code)]
 mod execution_runner;
 mod podman_runsc;
 mod sqlite_store;
