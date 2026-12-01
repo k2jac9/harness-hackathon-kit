@@ -25,5 +25,14 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+      - name: Format sources and export patch
+        run: |
+          cargo fmt --all
+          git diff --binary > /tmp/rustfmt.patch
+      - name: Upload rustfmt patch
+        uses: actions/upload-artifact@v4
+        with:
+          name: rustfmt-patch
+          path: /tmp/rustfmt.patch
       - name: Verify
         run: bash scripts/verify.sh
