@@ -31,7 +31,7 @@ Supported transitions:
 - `claimed → failed` (requires a failure note)
 - `failed → claimed` (retry; increments the attempt count)
 
-A task can be claimed only by its declared assignee and only after all dependencies are complete. Only the agent holding the active claim can complete or fail it. Completed tasks cannot be claimed again. Replay validates the entire event sequence and reconstructs task status, attempts, and evidence references.
+A task can be claimed only by its declared assignee and only after all dependencies are complete. Only the agent holding the active claim can complete or fail it. Completed tasks cannot be claimed again. Replay validates the entire event sequence and reconstructs task status, attempts, and evidence references. Pass the event log to `workflow ready` to compute the next runnable frontier from replayed state; failed tasks with completed dependencies become eligible for retry.
 
 Example progression:
 
@@ -51,6 +51,7 @@ cargo run -- workflow complete "$WORKFLOW" "$EVENTS" review reviewer-1 artifact:
 cargo run -- workflow claim "$WORKFLOW" "$EVENTS" verify tester
 cargo run -- workflow complete "$WORKFLOW" "$EVENTS" verify tester-1 artifact://test-report.json
 
+cargo run -- workflow ready "$WORKFLOW" "$EVENTS"
 cargo run -- workflow replay "$WORKFLOW" "$EVENTS"
 ```
 
