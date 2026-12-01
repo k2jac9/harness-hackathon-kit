@@ -6,6 +6,7 @@ mod worker_adapter;
 mod execution_runner;
 mod podman_runsc;
 mod artifact_staging;
+mod cgroup_v2;
 
 use serde::{Deserialize, Serialize};
 use std::{
