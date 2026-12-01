@@ -1,0 +1,37 @@
+# Harness Hackathon Kit
+
+A clean-room starter kit for coding-agent competitions and rapid software delivery.
+
+This repository is intentionally generic. It demonstrates disciplined engineering practices without containing private agent prompts, orchestration logic, proprietary memory systems, internal benchmarks, datasets, or research implementations.
+
+## Quick start
+
+Requirements: stable Rust toolchain, Git, and (optionally) Docker.
+
+```bash
+git clone https://github.com/k2jac9/harness-hackathon-kit.git
+cd harness-hackathon-kit
+./scripts/verify.sh
+```
+
+Start from the task brief in [templates/TASK_BRIEF.md](templates/TASK_BRIEF.md). Keep the implementation small, make requirements testable, and run verification after every meaningful change.
+
+## Repository map
+
+- `AGENTS.md`: public, generic instructions for coding agents.
+- `docs/COMPETITION_PLAYBOOK.md`: event-day operating checklist.
+- `docs/IP_BOUNDARIES.md`: disclosure and clean-room rules.
+- `src/` and `tests/`: minimal Rust starter application and smoke test.
+- `scripts/verify.sh`: formatting, linting, and test gate.
+- `scripts/sanitize-logs.py`: best-effort redaction helper; not a guarantee of safety.
+- `.github/workflows/ci.yml`: repeatable CI checks.
+
+## Security and privacy
+
+Never commit credentials, personal data, private prompts, raw agent transcripts, customer data, private repositories, or internal research. Use a separate account/session and isolated workspace for competitions. Review every file and every transcript manually before publishing.
+
+The log sanitizer is only a convenience. It cannot reliably detect every secret or sensitive detail.
+
+## License
+
+No open-source license has been applied yet. Public visibility does not itself grant permission to reuse, modify, or redistribute this repository. Choose a license deliberately before inviting external reuse.
