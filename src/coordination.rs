@@ -99,6 +99,17 @@ pub fn validate(workflow: &Workflow) -> Result<WorkflowStatus, String> {
         if task.role == "implementation" && task.review_by.is_none() {
             return Err(format!("implementation task {} requires independent review", task.id));
         }
+        if task.role == "implementation" {
+            let reviewer = task.review_by.as_deref().expect("checked above");
+            let has_review_gate = workflow.tasks.iter().any(|candidate| {
+                candidate.role == "review"
+                    && candidate.assignee == reviewer
+                    && candidate.depends_on.iter().any(|dependency| dependency == &task.id)
+            });
+            if !has_review_gate {
+                return Err(format!("implementation task {} needs a dependent review task assigned to {}", task.id, reviewer));
+            }
+        }
     }
 
     let mut queue: VecDeque<&str> = workflow.tasks.iter()
@@ -154,7 +165,8 @@ mod tests {
             tasks: vec![
                 Task { id: "plan".into(), title: "Plan".into(), role: "planning".into(), assignee: "p".into(), depends_on: vec![], review_by: None },
                 Task { id: "build".into(), title: "Build".into(), role: "implementation".into(), assignee: "i".into(), depends_on: vec!["plan".into()], review_by: Some("r".into()) },
-                Task { id: "test".into(), title: "Test".into(), role: "testing".into(), assignee: "t".into(), depends_on: vec!["build".into()], review_by: None },
+                Task { id: "review".into(), title: "Review".into(), role: "review".into(), assignee: "r".into(), depends_on: vec!["build".into()], review_by: None },
+                Task { id: "test".into(), title: "Test".into(), role: "testing".into(), assignee: "t".into(), depends_on: vec!["review".into()], review_by: None },
             ],
         }
     }
@@ -162,7 +174,7 @@ mod tests {
     #[test]
     fn produces_dependency_order_and_initial_frontier() {
         let status = validate(&workflow()).unwrap();
-        assert_eq!(status.topological_order, vec!["plan", "build", "test"]);
+        assert_eq!(status.topological_order, vec!["plan", "build", "review", "test"]);
         assert_eq!(status.initially_ready, vec!["plan"]);
     }
 
