@@ -14,7 +14,7 @@ cd harness-hackathon-kit
 bash scripts/verify.sh
 ```
 
-Run the first Harness Arena example with `cargo run -- validate examples/challenges/hello-rust.json` and `cargo run -- score examples/challenges/hello-rust.json examples/results/sample-run.json`. See [docs/HARNESS_ARENA.md](docs/HARNESS_ARENA.md) for the evaluation contract. Validate the example multi-agent workflow with `cargo run -- workflow validate examples/workflows/feature-delivery.json`. Use `workflow claim`, `workflow complete`, and `workflow replay` for a local JSONL log, or the `workflow db-*` commands for transactional SQLite-backed coordination with atomic claims. See [docs/MULTI_AGENT_COORDINATION.md](docs/MULTI_AGENT_COORDINATION.md) for commands and the coordination safety model.
+Run the first Harness Arena example with `cargo run -- validate examples/challenges/hello-rust.json` and `cargo run -- score examples/challenges/hello-rust.json examples/results/sample-run.json`. See [docs/HARNESS_ARENA.md](docs/HARNESS_ARENA.md) for the evaluation contract. Validate the example multi-agent workflow with `cargo run -- workflow validate examples/workflows/feature-delivery.json`. Use `workflow claim`, `workflow complete`, and `workflow replay` for a local JSONL log, or the `workflow db-*` commands for transactional SQLite-backed coordination with atomic claims, five-minute leases, heartbeats, and expired-worker recovery. See [docs/MULTI_AGENT_COORDINATION.md](docs/MULTI_AGENT_COORDINATION.md) for commands and the coordination safety model.
 
 Start from the task brief in [templates/TASK_BRIEF.md](templates/TASK_BRIEF.md). Keep the implementation small, make requirements testable, and run verification after every meaningful change.
 
