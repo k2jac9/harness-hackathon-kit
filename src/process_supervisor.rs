@@ -2,8 +2,12 @@ use crate::{
     execution_runner::RunnerError,
     output_capture::{capture_stream, CapturedStream, OutputBudget},
     podman_runsc::PodmanRunscPlan,
+    cgroup_v2::CgroupV2Snapshot,
+    cgroup_discovery,
+    cgroup_v2,
 };
 use std::{
+    path::PathBuf,
     process::{Command, ExitStatus, Stdio},
     sync::Arc,
     thread,
@@ -21,6 +25,9 @@ pub struct SupervisedProcessResult {
     /// False means the supervisor could not confirm that Podman stopped the
     /// container. Callers must treat that execution as unresolved.
     pub container_termination_confirmed: bool,
+    /// Last successfully sampled kernel snapshot. None means the short-lived
+    /// container exited before a readable cgroup could be observed.
+    pub cgroup_snapshot: Option<CgroupV2Snapshot>,
 }
 
 pub fn execute(
@@ -64,6 +71,9 @@ pub fn execute(
     let deadline = Duration::from_millis(wall_time_ms);
     let mut timed_out = false;
     let mut termination_confirmed = true;
+    let mut cgroup_directory: Option<PathBuf> = None;
+    let mut cgroup_snapshot: Option<CgroupV2Snapshot> = None;
+    let mut next_cgroup_sample = Instant::now();
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
@@ -76,6 +86,22 @@ pub fn execute(
                     "cannot supervise Podman process: {error}; container termination confirmed: {termination_confirmed}"
                 )));
             }
+        }
+
+        if Instant::now() >= next_cgroup_sample {
+            if cgroup_directory.is_none() {
+                cgroup_directory = cgroup_discovery::discover(
+                    std::path::Path::new(&plan.executable),
+                    &plan.container_name,
+                )
+                .ok();
+            }
+            if let Some(directory) = &cgroup_directory {
+                if let Ok(snapshot) = cgroup_v2::read_snapshot(directory) {
+                    cgroup_snapshot = Some(snapshot);
+                }
+            }
+            next_cgroup_sample = Instant::now() + Duration::from_millis(50);
         }
 
         if budget.exceeded() {
@@ -127,6 +153,7 @@ pub fn execute(
         timed_out,
         output_limit_exceeded,
         container_termination_confirmed: termination_confirmed,
+        cgroup_snapshot,
     })
 }
 
