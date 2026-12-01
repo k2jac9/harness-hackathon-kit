@@ -1,0 +1,27 @@
+{
+  "protocol_version": 1,
+  "request_id": "demo-request-001",
+  "workflow_id": "feature-delivery",
+  "task_id": "implement",
+  "agent": {
+    "id": "builder",
+    "role": "implementer"
+  },
+  "title": "Implement the requested feature",
+  "instructions": "Implement the feature described by the input artifact. Return a patch and test evidence. Do not access credentials or external systems.",
+  "input_artifacts": [
+    {
+      "uri": "artifact://feature-delivery/plan.md",
+      "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "media_type": "text/markdown",
+      "size_bytes": 2048
+    }
+  ],
+  "deadline_unix_ms": 1796150000000,
+  "resources": {
+    "cpu_millis": 2000,
+    "memory_bytes": 1073741824,
+    "wall_time_ms": 60000,
+    "max_output_bytes": 10485760
+  }
+}
