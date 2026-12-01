@@ -184,12 +184,18 @@ fn run() -> Result<(), String> {
         Some("workflow") if args.len() == 4 && args[2] == "validate" => {
             let workflow: coordination::Workflow = read_json(&args[3])?;
             let status = coordination::validate(&workflow)?;
-            println!("{}", serde_json::to_string_pretty(&status).map_err(|error| error.to_string())?);
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&status).map_err(|error| error.to_string())?
+            );
         }
         Some("workflow") if args.len() == 4 && args[2] == "ready" => {
             let workflow: coordination::Workflow = read_json(&args[3])?;
             let ready = coordination::ready_tasks(&workflow)?;
-            println!("{}", serde_json::to_string_pretty(&ready).map_err(|error| error.to_string())?);
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&ready).map_err(|error| error.to_string())?
+            );
         }
         Some("score") if args.len() == 4 => {
             let challenge: Challenge = read_json(&args[2])?;
