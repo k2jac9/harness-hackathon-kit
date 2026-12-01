@@ -161,8 +161,8 @@ Example:
 
 ```sh
 cargo run -- runner stage-plan \
-  examples/execution/spec.json \
-  /var/lib/harness/artifacts \
+  examples/execution/with-input-spec.json \
+  examples/artifacts \
   /var/lib/harness/staging \
   /usr/bin/podman \
   /usr/bin/runsc \
