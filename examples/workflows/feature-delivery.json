@@ -1,0 +1,40 @@
+{
+  "id": "feature-delivery-v1",
+  "agents": [
+    { "id": "planner", "role": "planner" },
+    { "id": "builder", "role": "implementer" },
+    { "id": "reviewer", "role": "reviewer" },
+    { "id": "tester", "role": "tester" }
+  ],
+  "tasks": [
+    {
+      "id": "plan",
+      "title": "Clarify requirements and acceptance criteria",
+      "role": "planning",
+      "assignee": "planner",
+      "depends_on": []
+    },
+    {
+      "id": "implement",
+      "title": "Implement the smallest vertical slice",
+      "role": "implementation",
+      "assignee": "builder",
+      "depends_on": ["plan"],
+      "review_by": "reviewer"
+    },
+    {
+      "id": "review",
+      "title": "Review diff, threat boundaries, and regressions",
+      "role": "review",
+      "assignee": "reviewer",
+      "depends_on": ["implement"]
+    },
+    {
+      "id": "verify",
+      "title": "Run tests and acceptance checks",
+      "role": "testing",
+      "assignee": "tester",
+      "depends_on": ["review"]
+    }
+  ]
+}
