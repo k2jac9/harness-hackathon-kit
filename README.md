@@ -14,6 +14,8 @@ cd harness-hackathon-kit
 bash scripts/verify.sh
 ```
 
+Run the first Harness Arena example with `cargo run -- validate examples/challenges/hello-rust.json` and `cargo run -- score examples/challenges/hello-rust.json examples/results/sample-run.json`. See [docs/HARNESS_ARENA.md](docs/HARNESS_ARENA.md) for the evaluation contract.
+
 Start from the task brief in [templates/TASK_BRIEF.md](templates/TASK_BRIEF.md). Keep the implementation small, make requirements testable, and run verification after every meaningful change.
 
 ## Repository map
@@ -21,7 +23,9 @@ Start from the task brief in [templates/TASK_BRIEF.md](templates/TASK_BRIEF.md).
 - `AGENTS.md`: public, generic instructions for coding agents.
 - `docs/COMPETITION_PLAYBOOK.md`: event-day operating checklist.
 - `docs/IP_BOUNDARIES.md`: disclosure and clean-room rules.
-- `src/` and `tests/`: minimal Rust starter application and smoke test.
+- `src/` and `tests/`: Rust application and tests.
+- `docs/HARNESS_ARENA.md`: evaluation contract, score model, and trust boundaries.
+- `examples/challenges/` and `examples/results/`: synthetic challenge and sample score input.
 - `scripts/verify.sh`: formatting, linting, and test gate.
 - `scripts/sanitize-logs.py`: best-effort redaction helper; not a guarantee of safety.
 - `.github/workflows/ci.yml`: repeatable CI checks.
