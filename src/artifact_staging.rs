@@ -1,0 +1,223 @@
+use crate::execution_runner::{ExecutionSpec, RunnerError};
+use sha2::{Digest, Sha256};
+use std::{
+    fs::{self, File, OpenOptions},
+    io::{Read, Write},
+    path::{Component, Path, PathBuf},
+};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StagedInput {
+    pub host_path: PathBuf,
+    pub target: String,
+    pub sha256: String,
+}
+
+/// Resolve artifact:// references only beneath a trusted source root, verify their
+/// digest, and copy them into a private staging directory before any container mount.
+pub fn stage_inputs(
+    spec: &ExecutionSpec,
+    source_root: &Path,
+    staging_root: &Path,
+) -> Result<Vec<StagedInput>, RunnerError> {
+    crate::execution_runner::validate_spec(spec)?;
+    let source_root = source_root.canonicalize()
+        .map_err(|e| RunnerError::Backend(format!("cannot resolve artifact source root: {e}")))?;
+    if !source_root.is_dir() {
+        return Err(RunnerError::InvalidSpec("artifact source root must be a directory".into()));
+    }
+    fs::create_dir_all(staging_root)
+        .map_err(|e| RunnerError::Backend(format!("cannot create staging root: {e}")))?;
+    let staging_root = staging_root.canonicalize()
+        .map_err(|e| RunnerError::Backend(format!("cannot resolve staging root: {e}")))?;
+    if !staging_root.is_dir() {
+        return Err(RunnerError::InvalidSpec("artifact staging root must be a directory".into()));
+    }
+
+    let execution_key = hex(&Sha256::digest(spec.execution_id.as_bytes()));
+    let execution_dir = staging_root.join(execution_key);
+    fs::create_dir_all(&execution_dir)
+        .map_err(|e| RunnerError::Backend(format!("cannot create execution staging directory: {e}")))?;
+
+    let mut staged = Vec::with_capacity(spec.inputs.len());
+    for input in &spec.inputs {
+        let relative = artifact_relative_path(&input.artifact_uri)?;
+        let source = checked_source(&source_root, &relative)?;
+        let actual = digest_file(&source)?;
+        if actual != input.sha256 {
+            return Err(RunnerError::InvalidSpec(format!(
+                "artifact digest mismatch for {}", input.artifact_uri
+            )));
+        }
+
+        // The destination name is derived only from the expected digest, not user input.
+        let destination = execution_dir.join(format!("{}.blob", input.sha256));
+        if destination.exists() {
+            if !destination.is_file() || digest_file(&destination)? != input.sha256 {
+                return Err(RunnerError::Backend("existing staged artifact is not trustworthy".into()));
+            }
+        } else {
+            let mut source_file = File::open(&source)
+                .map_err(|e| RunnerError::Backend(format!("cannot open artifact: {e}")))?;
+            let mut destination_file = OpenOptions::new().write(true).create_new(true).open(&destination)
+                .map_err(|e| RunnerError::Backend(format!("cannot create staged artifact: {e}")))?;
+            std::io::copy(&mut source_file, &mut destination_file)
+                .map_err(|e| RunnerError::Backend(format!("cannot stage artifact: {e}")))?;
+            destination_file.flush()
+                .map_err(|e| RunnerError::Backend(format!("cannot flush staged artifact: {e}")))?;
+            if digest_file(&destination)? != input.sha256 {
+                let _ = fs::remove_file(&destination);
+                return Err(RunnerError::Backend("staged artifact changed during copy".into()));
+            }
+            let mut permissions = fs::metadata(&destination)
+                .map_err(|e| RunnerError::Backend(format!("cannot inspect staged artifact: {e}")))?
+                .permissions();
+            permissions.set_readonly(true);
+            fs::set_permissions(&destination, permissions)
+                .map_err(|e| RunnerError::Backend(format!("cannot make staged artifact read-only: {e}")))?;
+        }
+
+        staged.push(StagedInput {
+            host_path: destination,
+            target: input.target.clone(),
+            sha256: input.sha256.clone(),
+        });
+    }
+    Ok(staged)
+}
+
+fn artifact_relative_path(uri: &str) -> Result<PathBuf, RunnerError> {
+    let raw = uri.strip_prefix("artifact://")
+        .ok_or_else(|| RunnerError::InvalidSpec("only artifact:// inputs can be staged locally".into()))?;
+    if raw.is_empty() || raw.contains(['?', '#', '%', '\\\\', ':']) {
+        return Err(RunnerError::InvalidSpec("artifact URI contains unsupported syntax".into()));
+    }
+    let mut relative = PathBuf::new();
+    for segment in raw.split('/') {
+        if segment.is_empty()
+            || segment == "."
+            || segment == ".."
+            || !segment.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'_' || b == b'-')
+        {
+            return Err(RunnerError::InvalidSpec("artifact URI contains an unsafe path segment".into()));
+        }
+        relative.push(segment);
+    }
+    if relative.components().any(|part| !matches!(part, Component::Normal(_))) {
+        return Err(RunnerError::InvalidSpec("artifact URI must be a relative path".into()));
+    }
+    Ok(relative)
+}
+
+fn checked_source(root: &Path, relative: &Path) -> Result<PathBuf, RunnerError> {
+    let mut current = root.to_path_buf();
+    for component in relative.components() {
+        let Component::Normal(segment) = component else {
+            return Err(RunnerError::InvalidSpec("artifact path is not normalized".into()));
+        };
+        current.push(segment);
+        let metadata = fs::symlink_metadata(&current)
+            .map_err(|e| RunnerError::Backend(format!("artifact path cannot be inspected: {e}")))?;
+        if metadata.file_type().is_symlink() {
+            return Err(RunnerError::InvalidSpec("symlinks are not accepted in artifact paths".into()));
+        }
+    }
+    let canonical = current.canonicalize()
+        .map_err(|e| RunnerError::Backend(format!("cannot resolve artifact path: {e}")))?;
+    if !canonical.starts_with(root) || !canonical.is_file() {
+        return Err(RunnerError::InvalidSpec("artifact must be a regular file beneath the source root".into()));
+    }
+    Ok(canonical)
+}
+
+fn digest_file(path: &Path) -> Result<String, RunnerError> {
+    let mut file = File::open(path)
+        .map_err(|e| RunnerError::Backend(format!("cannot read artifact: {e}")))?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let count = file.read(&mut buffer)
+            .map_err(|e| RunnerError::Backend(format!("cannot hash artifact: {e}")))?;
+        if count == 0 { break; }
+        hasher.update(&buffer[..count]);
+    }
+    Ok(hex(&hasher.finalize()))
+}
+
+fn hex(bytes: &[u8]) -> String {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let mut output = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        output.push(DIGITS[(byte >> 4) as usize] as char);
+        output.push(DIGITS[(byte & 0x0f) as usize] as char);
+    }
+    output
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::execution_runner::{ExecutionLimits, InputMount, NetworkPolicy};
+    use std::{collections::BTreeMap, sync::atomic::{AtomicU64, Ordering}};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+
+    fn temp_root() -> PathBuf {
+        let path = std::env::temp_dir().join(format!(
+            "harness-artifact-test-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&path).unwrap();
+        path
+    }
+
+    fn spec(uri: &str, digest: &str) -> ExecutionSpec {
+        ExecutionSpec {
+            execution_id: "artifact-test".into(),
+            image: format!("registry.example/test@sha256:{}", "a".repeat(64)),
+            argv: vec!["/bin/check".into()],
+            env: BTreeMap::new(),
+            inputs: vec![InputMount { artifact_uri: uri.into(), sha256: digest.into(), target: "/input/data".into() }],
+            limits: ExecutionLimits { cpu_millis: 1000, memory_bytes: 1024, wall_time_ms: 1000, max_processes: 2, max_output_bytes: 1024 },
+            network: NetworkPolicy::Deny,
+        }
+    }
+
+    #[test]
+    fn stages_and_verifies_artifact_before_mounting() {
+        let root = temp_root();
+        let source = root.join("source");
+        let staging = root.join("staging");
+        fs::create_dir_all(source.join("inputs")).unwrap();
+        fs::write(source.join("inputs/data.bin"), b"trusted payload").unwrap();
+        let digest = hex(&Sha256::digest(b"trusted payload"));
+        let result = stage_inputs(&spec("artifact://inputs/data.bin", &digest), &source, &staging).unwrap();
+        assert_eq!(result.len(), 1);
+        assert_eq!(fs::read(&result[0].host_path).unwrap(), b"trusted payload");
+        assert!(fs::metadata(&result[0].host_path).unwrap().permissions().readonly());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn rejects_digest_mismatch() {
+        let root = temp_root();
+        let source = root.join("source");
+        fs::create_dir_all(&source).unwrap();
+        fs::write(source.join("data.bin"), b"payload").unwrap();
+        assert!(stage_inputs(&spec("artifact://data.bin", &"b".repeat(64)), &source, &root.join("stage")).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn rejects_traversal_and_symlinks() {
+        assert!(artifact_relative_path("artifact://../secret").is_err());
+        assert!(artifact_relative_path("artifact://folder/%2e%2e/secret").is_err());
+        let root = temp_root();
+        let source = root.join("source");
+        fs::create_dir_all(&source).unwrap();
+        fs::write(root.join("outside"), b"no").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(root.join("outside"), source.join("link")).unwrap();
+        #[cfg(unix)]
+        assert!(checked_source(&source.canonicalize().unwrap(), Path::new("link")).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+}
