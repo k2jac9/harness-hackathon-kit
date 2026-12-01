@@ -186,7 +186,7 @@ pub fn validate(workflow: &Workflow) -> Result<WorkflowStatus, String> {
         }
     }
 
-    let mut queue: VecDeque<&str> = workflow
+    let ready_tasks: Vec<String> = workflow
         .tasks
         .iter()
         .filter(|task| {
@@ -196,9 +196,14 @@ pub fn validate(workflow: &Workflow) -> Result<WorkflowStatus, String> {
                     .iter()
                     .all(|dependency| completed.contains(dependency.as_str()))
         })
+        .map(|task| task.id.clone())
+        .collect();
+    let mut queue: VecDeque<&str> = workflow
+        .tasks
+        .iter()
+        .filter(|task| indegree.get(task.id.as_str()) == Some(&0))
         .map(|task| task.id.as_str())
         .collect();
-    let ready_tasks: Vec<String> = queue.iter().map(|id| (*id).to_string()).collect();
     let mut order = Vec::with_capacity(workflow.tasks.len());
 
     while let Some(id) = queue.pop_front() {
