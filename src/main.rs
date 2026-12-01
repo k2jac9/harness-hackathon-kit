@@ -4,8 +4,9 @@ mod event_log;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},
-    env, fs, process,
+    env, fs,
     path::Path,
+    process,
 };
 
 #[derive(Debug, Deserialize)]
