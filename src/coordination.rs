@@ -165,10 +165,16 @@ pub fn validate(workflow: &Workflow) -> Result<WorkflowStatus, String> {
     let mut queue: VecDeque<&str> = workflow
         .tasks
         .iter()
-        .filter(|task| indegree.get(task.id.as_str()) == Some(&0))
+        .filter(|task| {
+            !completed.contains(task.id.as_str())
+                && task
+                    .depends_on
+                    .iter()
+                    .all(|dependency| completed.contains(dependency.as_str()))
+        })
         .map(|task| task.id.as_str())
         .collect();
-    let initially_ready: Vec<String> = queue.iter().map(|id| (*id).to_string()).collect();
+    let ready_tasks: Vec<String> = queue.iter().map(|id| (*id).to_string()).collect();
     let mut order = Vec::with_capacity(workflow.tasks.len());
 
     while let Some(id) = queue.pop_front() {
