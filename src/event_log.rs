@@ -238,10 +238,7 @@ pub fn read_events(path: &Path) -> Result<Vec<WorkflowEvent>, String> {
         .collect()
 }
 
-pub fn ready_tasks(
-    workflow: &Workflow,
-    events: &[WorkflowEvent],
-) -> Result<Vec<String>, String> {
+pub fn ready_tasks(workflow: &Workflow, events: &[WorkflowEvent]) -> Result<Vec<String>, String> {
     let progress = replay_events(workflow, events)?;
     Ok(workflow
         .tasks
