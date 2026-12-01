@@ -147,17 +147,34 @@ fn terminate_container(plan: &PodmanRunscPlan) -> bool {
     let deadline = Instant::now() + Duration::from_secs(3);
     loop {
         let inspect = Command::new(&plan.executable)
-            .args(["inspect", "--format", "{{.State.Running}}", &plan.container_name])
+            .args([
+                "inspect",
+                "--format",
+                "{{.State.Running}}",
+                &plan.container_name,
+            ])
             .envs(plan.environment.iter().cloned())
             .stdin(Stdio::null())
             .output();
         match inspect {
-            Ok(result) if result.status.success() && String::from_utf8_lossy(&result.stdout).trim() == "false" => return true,
-            Ok(result) if !result.status.success() => return true,
+            Ok(result)
+                if result.status.success()
+                    && String::from_utf8_lossy(&result.stdout).trim() == "false" =>
+            {
+                return true;
+            }
+            Ok(result) if !result.status.success() => {
+                let error = String::from_utf8_lossy(&result.stderr).to_ascii_lowercase();
+                return error.contains("no such container")
+                    || error.contains("no container with name")
+                    || error.contains("no container with id");
+            }
             Ok(_) => {}
             Err(_) => return false,
         }
-        if Instant::now() >= deadline { return false; }
+        if Instant::now() >= deadline {
+            return false;
+        }
         thread::sleep(Duration::from_millis(20));
     }
 }
