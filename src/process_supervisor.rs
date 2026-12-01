@@ -212,6 +212,13 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn deadline_requests_container_termination_and_fails_closed_without_confirmation() {
+        let error = execute(&plan("/bin/sh", &["-c", "sleep 1"]), 20, 64).unwrap_err();
+        assert!(error.to_string().contains("wall-time limit exceeded"));
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn output_overflow_is_detected_and_retained_output_is_bounded() {
         let result = execute(
             &plan("/bin/sh", &["-c", "printf '%02000d' 0; sleep 1"]),
