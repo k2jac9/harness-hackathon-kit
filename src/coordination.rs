@@ -85,7 +85,11 @@ pub fn validate(workflow: &Workflow) -> Result<WorkflowStatus, String> {
         }
     }
 
-    let completed: HashSet<&str> = workflow.completed_tasks.iter().map(String::as_str).collect();
+    let completed: HashSet<&str> = workflow
+        .completed_tasks
+        .iter()
+        .map(String::as_str)
+        .collect();
     if completed.len() != workflow.completed_tasks.len() {
         return Err("completed task list contains duplicates".into());
     }
@@ -114,9 +118,7 @@ pub fn validate(workflow: &Workflow) -> Result<WorkflowStatus, String> {
                     dependency, task.id
                 ));
             }
-            *indegree
-                .get_mut(task.id.as_str())
-                .expect("task indexed") += 1;
+            *indegree.get_mut(task.id.as_str()).expect("task indexed") += 1;
             dependents
                 .entry(dependency.as_str())
                 .or_default()
@@ -124,9 +126,9 @@ pub fn validate(workflow: &Workflow) -> Result<WorkflowStatus, String> {
         }
 
         if let Some(reviewer) = &task.review_by {
-            let reviewer_role = agents.get(reviewer.as_str()).ok_or_else(|| {
-                format!("unknown reviewer {} on task {}", reviewer, task.id)
-            })?;
+            let reviewer_role = agents
+                .get(reviewer.as_str())
+                .ok_or_else(|| format!("unknown reviewer {} on task {}", reviewer, task.id))?;
             if *reviewer_role != "reviewer" || reviewer == &task.assignee {
                 return Err(format!(
                     "reviewer must be a distinct reviewer agent for task {}",
@@ -136,9 +138,15 @@ pub fn validate(workflow: &Workflow) -> Result<WorkflowStatus, String> {
         }
 
         if completed.contains(task.id.as_str())
-            && task.depends_on.iter().any(|dependency| !completed.contains(dependency.as_str()))
+            && task
+                .depends_on
+                .iter()
+                .any(|dependency| !completed.contains(dependency.as_str()))
         {
-            return Err(format!("completed task {} has incomplete dependencies", task.id));
+            return Err(format!(
+                "completed task {} has incomplete dependencies",
+                task.id
+            ));
         }
         if task.role == "implementation" && task.review_by.is_none() {
             return Err(format!(
@@ -358,8 +366,6 @@ mod tests {
     fn rejects_self_review() {
         let mut flow = workflow();
         flow.tasks[1].review_by = Some("i".into());
-        assert!(validate(&flow)
-            .unwrap_err()
-            .contains("distinct reviewer"));
+        assert!(validate(&flow).unwrap_err().contains("distinct reviewer"));
     }
 }
