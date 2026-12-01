@@ -1,8 +1,7 @@
+use crate::artifact_staging::StagedInput;
 use crate::execution_runner::{ExecutionSpec, RunnerError};
 use std::path::Path;
 
-/// Build a rootless Podman invocation that delegates the container boundary to gVisor's
-/// OCI runtime. This is a reviewed launch plan, not proof that the host is configured.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PodmanRunscPlan {
     pub executable: String,
@@ -11,20 +10,33 @@ pub struct PodmanRunscPlan {
 }
 
 impl PodmanRunscPlan {
-    /// A redacted view suitable for CLI output and logs.
     pub fn redacted_args(&self) -> Vec<String> {
         self.args.clone()
     }
 }
 
-/// Produce an argv-only Podman command. No shell is involved and no host paths from
-/// the workload specification are accepted. Artifact staging is deliberately a
-/// separate trusted subsystem; until it exists, specs with inputs are rejected.
+/// Build a launch plan only when no inputs are requested. Use
+/// build_plan_with_staged_inputs after resolving and verifying artifact references.
 pub fn build_plan(
     spec: &ExecutionSpec,
     podman_binary: &str,
     runsc_binary: &str,
     seccomp_profile: &str,
+) -> Result<PodmanRunscPlan, RunnerError> {
+    if !spec.inputs.is_empty() {
+        return Err(RunnerError::InvalidSpec(
+            "artifact inputs must be resolved and digest-verified before planning mounts".into(),
+        ));
+    }
+    build_plan_with_staged_inputs(spec, podman_binary, runsc_binary, seccomp_profile, &[])
+}
+
+pub fn build_plan_with_staged_inputs(
+    spec: &ExecutionSpec,
+    podman_binary: &str,
+    runsc_binary: &str,
+    seccomp_profile: &str,
+    staged_inputs: &[StagedInput],
 ) -> Result<PodmanRunscPlan, RunnerError> {
     crate::execution_runner::validate_spec(spec)?;
     for (label, value) in [
@@ -36,10 +48,17 @@ pub fn build_plan(
             return Err(RunnerError::InvalidSpec(format!("{label} path must be absolute")));
         }
     }
-    if !spec.inputs.is_empty() {
-        return Err(RunnerError::InvalidSpec(
-            "artifact input staging is not implemented; refusing host-path mounts".into(),
-        ));
+    if staged_inputs.len() != spec.inputs.len() {
+        return Err(RunnerError::InvalidSpec("every declared input must have a verified staged artifact".into()));
+    }
+    for (input, staged) in spec.inputs.iter().zip(staged_inputs) {
+        if input.sha256 != staged.sha256 || input.target != staged.target
+            || !staged.host_path.is_absolute()
+            || staged.host_path.to_string_lossy().contains(':')
+            || !staged.host_path.is_file()
+        {
+            return Err(RunnerError::InvalidSpec("staged artifact does not match its declared input".into()));
+        }
     }
 
     let cpu = format!("{:.3}", spec.limits.cpu_millis as f64 / 1000.0);
@@ -66,6 +85,13 @@ pub fn build_plan(
         format!("--timeout={timeout_seconds}"),
         "--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=67108864".into(),
     ];
+    for staged in staged_inputs {
+        args.push(format!(
+            "--volume={}:{}:ro,rprivate",
+            staged.host_path.display(),
+            staged.target
+        ));
+    }
     let mut environment = Vec::with_capacity(spec.env.len());
     for (key, value) in &spec.env {
         args.push(format!("--env={key}"));
@@ -85,7 +111,7 @@ pub fn build_plan(
 mod tests {
     use super::*;
     use crate::execution_runner::{ExecutionLimits, InputMount, NetworkPolicy};
-    use std::collections::BTreeMap;
+    use std::{collections::BTreeMap, path::PathBuf};
 
     fn spec() -> ExecutionSpec {
         ExecutionSpec {
@@ -109,22 +135,12 @@ mod tests {
     fn plan_enables_required_container_controls() {
         let plan = build_plan(&spec(), "/usr/bin/podman", "/usr/bin/runsc", "/etc/harness/seccomp.json").unwrap();
         for required in [
-            "--pull=never",
-            "--runtime=/usr/bin/runsc",
-            "--runtime-flag=network=none",
-            "--runtime-flag=oci-seccomp",
-            "--network=none",
-            "--read-only",
-            "--read-only-tmpfs=false",
-            "--user=65534:65534",
-            "--userns=auto",
-            "--cap-drop=ALL",
-            "--security-opt=no-new-privileges",
-            "--security-opt=seccomp=/etc/harness/seccomp.json",
-            "--pids-limit=24",
-            "--memory=268435456",
-            "--cpus=1.500",
-            "--timeout=13",
+            "--pull=never", "--runtime=/usr/bin/runsc", "--runtime-flag=network=none",
+            "--runtime-flag=oci-seccomp", "--network=none", "--read-only",
+            "--read-only-tmpfs=false", "--user=65534:65534", "--userns=auto",
+            "--cap-drop=ALL", "--security-opt=no-new-privileges",
+            "--security-opt=seccomp=/etc/harness/seccomp.json", "--pids-limit=24",
+            "--memory=268435456", "--cpus=1.500", "--timeout=13",
         ] {
             assert!(plan.args.iter().any(|arg| arg == required), "missing {required}");
         }
@@ -139,7 +155,7 @@ mod tests {
     }
 
     #[test]
-    fn refuses_unstaged_artifact_mounts() {
+    fn refuses_inputs_without_staging() {
         let mut spec = spec();
         spec.inputs.push(InputMount {
             artifact_uri: "artifact://source.tar".into(),
@@ -147,6 +163,26 @@ mod tests {
             target: "/workspace/source".into(),
         });
         assert!(build_plan(&spec, "/usr/bin/podman", "/usr/bin/runsc", "/etc/harness/seccomp.json").is_err());
+    }
+
+    #[test]
+    fn adds_only_matching_read_only_staged_mounts() {
+        let mut spec = spec();
+        let digest = "b".repeat(64);
+        spec.inputs.push(InputMount {
+            artifact_uri: "artifact://source.tar".into(),
+            sha256: digest.clone(),
+            target: "/workspace/source".into(),
+        });
+        let staged = StagedInput {
+            host_path: PathBuf::from("/var/lib/harness/stage/source.blob"),
+            target: "/workspace/source".into(),
+            sha256: digest,
+        };
+        let plan = build_plan_with_staged_inputs(
+            &spec, "/usr/bin/podman", "/usr/bin/runsc", "/etc/harness/seccomp.json", &[staged]
+        ).unwrap();
+        assert!(plan.args.iter().any(|arg| arg == "--volume=/var/lib/harness/stage/source.blob:/workspace/source:ro,rprivate"));
     }
 
     #[test]
