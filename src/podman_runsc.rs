@@ -28,7 +28,7 @@ pub fn build_plan(
             "artifact inputs must be resolved and digest-verified before planning mounts".into(),
         ));
     }
-    build_plan_with_staged_inputs(spec, podman_binary, runsc_binary, seccomp_profile, &[])
+    build_plan_with_staged_inputs(spec, podman_binary, runsc_binary, seccomp_profile, Path::new("/"), &[])
 }
 
 pub fn build_plan_with_staged_inputs(
@@ -36,6 +36,7 @@ pub fn build_plan_with_staged_inputs(
     podman_binary: &str,
     runsc_binary: &str,
     seccomp_profile: &str,
+    staging_root: &Path,
     staged_inputs: &[StagedInput],
 ) -> Result<PodmanRunscPlan, RunnerError> {
     crate::execution_runner::validate_spec(spec)?;
@@ -51,13 +52,24 @@ pub fn build_plan_with_staged_inputs(
     if staged_inputs.len() != spec.inputs.len() {
         return Err(RunnerError::InvalidSpec("every declared input must have a verified staged artifact".into()));
     }
+    let canonical_staging_root = if staged_inputs.is_empty() {
+        None
+    } else {
+        Some(staging_root.canonicalize()
+            .map_err(|e| RunnerError::Backend(format!("cannot resolve staging root: {e}")))?)
+    };
     for (input, staged) in spec.inputs.iter().zip(staged_inputs) {
+        let metadata = std::fs::symlink_metadata(&staged.host_path)
+            .map_err(|e| RunnerError::Backend(format!("cannot inspect staged artifact: {e}")))?;
+        let canonical_path = staged.host_path.canonicalize()
+            .map_err(|e| RunnerError::Backend(format!("cannot resolve staged artifact: {e}")))?;
         if input.sha256 != staged.sha256 || input.target != staged.target
-            || !staged.host_path.is_absolute()
             || staged.host_path.to_string_lossy().contains(':')
-            || !staged.host_path.is_file()
+            || metadata.file_type().is_symlink()
+            || !metadata.is_file()
+            || !canonical_path.starts_with(canonical_staging_root.as_ref().expect("root for staged inputs"))
         {
-            return Err(RunnerError::InvalidSpec("staged artifact does not match its declared input".into()));
+            return Err(RunnerError::InvalidSpec("staged artifact does not match its declared input or staging boundary".into()));
         }
     }
 
@@ -174,15 +186,20 @@ mod tests {
             sha256: digest.clone(),
             target: "/workspace/source".into(),
         });
+        let root = std::env::temp_dir().join(format!("harness-plan-test-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("source.blob");
+        std::fs::write(&path, b"staged").unwrap();
         let staged = StagedInput {
-            host_path: PathBuf::from("/var/lib/harness/stage/source.blob"),
+            host_path: path.clone(),
             target: "/workspace/source".into(),
             sha256: digest,
         };
         let plan = build_plan_with_staged_inputs(
-            &spec, "/usr/bin/podman", "/usr/bin/runsc", "/etc/harness/seccomp.json", &[staged]
+            &spec, "/usr/bin/podman", "/usr/bin/runsc", "/etc/harness/seccomp.json", &root, &[staged]
         ).unwrap();
-        assert!(plan.args.iter().any(|arg| arg == "--volume=/var/lib/harness/stage/source.blob:/workspace/source:ro,rprivate"));
+        assert!(plan.args.iter().any(|arg| arg == &format!("--volume={}: /workspace/source:ro,rprivate", path.display()).replace(": ", ":")));
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
