@@ -1,5 +1,6 @@
 mod coordination;
 mod event_log;
+mod sqlite_store;
 
 use serde::{Deserialize, Serialize};
 use std::{
@@ -262,6 +263,51 @@ fn run() -> Result<(), String> {
                 serde_json::to_string_pretty(&progress).map_err(|error| error.to_string())?
             );
         }
+        Some("workflow") if args.len() == 5 && args[2] == "db-ready" => {
+            let workflow: coordination::Workflow = read_json(&args[3])?;
+            let store = sqlite_store::WorkflowStore::open(&args[4])?;
+            let ready = store.ready_tasks(&workflow)?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&ready).map_err(|error| error.to_string())?
+            );
+        }
+        Some("workflow") if args.len() == 5 && args[2] == "db-replay" => {
+            let workflow: coordination::Workflow = read_json(&args[3])?;
+            let store = sqlite_store::WorkflowStore::open(&args[4])?;
+            let progress = store.replay(&workflow)?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&progress).map_err(|error| error.to_string())?
+            );
+        }
+        Some("workflow") if args.len() == 7 && args[2] == "db-claim" => {
+            let workflow: coordination::Workflow = read_json(&args[3])?;
+            let store = sqlite_store::WorkflowStore::open(&args[4])?;
+            let progress = store.claim(&workflow, &args[5], &args[6])?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&progress).map_err(|error| error.to_string())?
+            );
+        }
+        Some("workflow") if args.len() >= 8 && args[2] == "db-complete" => {
+            let workflow: coordination::Workflow = read_json(&args[3])?;
+            let store = sqlite_store::WorkflowStore::open(&args[4])?;
+            let progress = store.complete(&workflow, &args[5], &args[6], args[7..].to_vec())?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&progress).map_err(|error| error.to_string())?
+            );
+        }
+        Some("workflow") if args.len() == 8 && args[2] == "db-fail" => {
+            let workflow: coordination::Workflow = read_json(&args[3])?;
+            let store = sqlite_store::WorkflowStore::open(&args[4])?;
+            let progress = store.fail(&workflow, &args[5], &args[6], args[7].clone())?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&progress).map_err(|error| error.to_string())?
+            );
+        }
         Some("score") if args.len() == 4 => {
             let challenge: Challenge = read_json(&args[2])?;
             let result: RunResult = read_json(&args[3])?;
@@ -273,7 +319,7 @@ fn run() -> Result<(), String> {
         }
         _ => {
             return Err(
-                "usage: harness-arena validate <challenge.json> | score <challenge.json> <result.json> | workflow validate <workflow.json> | workflow ready <workflow.json> [events.jsonl] | workflow replay <workflow.json> <events.jsonl> | workflow claim <workflow.json> <events.jsonl> <task_id> <agent_id> | workflow complete <workflow.json> <events.jsonl> <task_id> <agent_id> <evidence_ref...> | workflow fail <workflow.json> <events.jsonl> <task_id> <agent_id> <reason>"
+                "usage: harness-arena validate <challenge.json> | score <challenge.json> <result.json> | workflow validate <workflow.json> | workflow ready <workflow.json> [events.jsonl] | workflow replay <workflow.json> <events.jsonl> | workflow claim <workflow.json> <events.jsonl> <task_id> <agent_id> | workflow complete <workflow.json> <events.jsonl> <task_id> <agent_id> <evidence_ref...> | workflow fail <workflow.json> <events.jsonl> <task_id> <agent_id> <reason> | workflow db-ready <workflow.json> <db.sqlite> | db-replay <workflow.json> <db.sqlite> | db-claim <workflow.json> <db.sqlite> <task_id> <agent_id> | db-complete <workflow.json> <db.sqlite> <task_id> <agent_id> <evidence_ref...> | db-fail <workflow.json> <db.sqlite> <task_id> <agent_id> <reason>"
                     .into(),
             );
         }
