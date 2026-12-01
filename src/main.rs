@@ -1,5 +1,4 @@
 mod artifact_staging;
-#[allow(dead_code)]
 mod cgroup_v2;
 mod coordination;
 mod event_log;
@@ -322,6 +321,21 @@ fn run() -> Result<(), String> {
                 serde_json::to_string_pretty(&progress).map_err(|error| error.to_string())?
             );
         }
+        Some("runner") if args.len() == 4 && args[2] == "cgroup-snapshot" => {
+            let snapshot = cgroup_v2::read_snapshot(Path::new(&args[3]))
+                .map_err(|error| error.to_string())?;
+            let output = serde_json::json!({
+                "memory_current_bytes": snapshot.memory_current_bytes,
+                "memory_peak_bytes": snapshot.memory_peak_bytes,
+                "process_count_current": snapshot.process_count_current,
+                "cpu_usage_usec": snapshot.cpu_usage_usec,
+                "oom_events": snapshot.oom_events,
+                "oom_kill_events": snapshot.oom_kill_events,
+                "memory_limit_events": snapshot.memory_limit_events,
+                "process_limit_events": snapshot.process_limit_events
+            });
+            println!("{}", serde_json::to_string_pretty(&output).map_err(|error| error.to_string())?);
+        }
         Some("runner") if args.len() == 4 && args[2] == "validate" => {
             let spec: execution_runner::ExecutionSpec = read_json(&args[3])?;
             execution_runner::validate_spec(&spec).map_err(|error| error.to_string())?;
@@ -413,7 +427,7 @@ fn run() -> Result<(), String> {
         }
         _ => {
             return Err(
-                "usage: harness-arena validate <challenge.json> | score <challenge.json> <result.json> | workflow validate <workflow.json> | workflow ready <workflow.json> [events.jsonl] | workflow replay <workflow.json> <events.jsonl> | workflow claim <workflow.json> <events.jsonl> <task_id> <agent_id> | workflow complete <workflow.json> <events.jsonl> <task_id> <agent_id> <evidence_ref...> | workflow fail <workflow.json> <events.jsonl> <task_id> <agent_id> <reason> | workflow db-ready <workflow.json> <db.sqlite> | db-replay <workflow.json> <db.sqlite> | db-claim <workflow.json> <db.sqlite> <task_id> <agent_id> | db-heartbeat <workflow.json> <db.sqlite> <task_id> <agent_id> | db-complete <workflow.json> <db.sqlite> <task_id> <agent_id> <evidence_ref...> | db-fail <workflow.json> <db.sqlite> <task_id> <agent_id> <reason> | adapter mock <request.json> | runner validate <execution-spec.json> | runner plan <execution-spec.json> <podman-absolute-path> <runsc-absolute-path> <seccomp-absolute-path> | runner stage-plan <execution-spec.json> <artifact-source-root> <staging-root> <podman-absolute-path> <runsc-absolute-path> <seccomp-absolute-path> | protocol validate-request <request.json> | protocol validate-response <request.json> <response.json>"
+                "usage: harness-arena validate <challenge.json> | score <challenge.json> <result.json> | workflow validate <workflow.json> | workflow ready <workflow.json> [events.jsonl] | workflow replay <workflow.json> <events.jsonl> | workflow claim <workflow.json> <events.jsonl> <task_id> <agent_id> | workflow complete <workflow.json> <events.jsonl> <task_id> <agent_id> <evidence_ref...> | workflow fail <workflow.json> <events.jsonl> <task_id> <agent_id> <reason> | workflow db-ready <workflow.json> <db.sqlite> | db-replay <workflow.json> <db.sqlite> | db-claim <workflow.json> <db.sqlite> <task_id> <agent_id> | db-heartbeat <workflow.json> <db.sqlite> <task_id> <agent_id> | db-complete <workflow.json> <db.sqlite> <task_id> <agent_id> <evidence_ref...> | db-fail <workflow.json> <db.sqlite> <task_id> <agent_id> <reason> | adapter mock <request.json> | runner validate <execution-spec.json> | runner cgroup-snapshot <cgroup-v2-directory> | runner plan <execution-spec.json> <podman-absolute-path> <runsc-absolute-path> <seccomp-absolute-path> | runner stage-plan <execution-spec.json> <artifact-source-root> <staging-root> <podman-absolute-path> <runsc-absolute-path> <seccomp-absolute-path> | protocol validate-request <request.json> | protocol validate-response <request.json> <response.json>"
                     .into(),
             );
         }
