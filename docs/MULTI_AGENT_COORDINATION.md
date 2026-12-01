@@ -61,19 +61,20 @@ The JSONL event log is append-only through the CLI: writes are appended and flus
 
 ## Transactional SQLite store
 
-For concurrent local processes, use the SQLite-backed commands. Each state-changing operation runs inside a SQLite `BEGIN IMMEDIATE` transaction. This serializes competing claims, validates the proposed transition against the event history, and commits the event atomically. WAL mode and full synchronous durability are enabled. The same event replay logic is used by both storage backends.
+For concurrent local processes, use the SQLite-backed commands. Each state-changing operation runs inside a SQLite `BEGIN IMMEDIATE` transaction. This serializes competing claims, validates the proposed transition against the event history, and commits the event atomically. WAL mode and full synchronous durability are enabled. Claims create five-minute leases; workers renew them with `db-heartbeat`. A read or write operation reconciles expired leases into failure events, making abandoned tasks eligible for retry. Completion and failure require the current unexpired lease. The same event replay logic is used by both storage backends.
 
 ```bash
 WORKFLOW=examples/workflows/feature-delivery.json
 DB=.harness-arena/workflows.sqlite
 
 cargo run -- workflow db-claim "$WORKFLOW" "$DB" plan planner
+cargo run -- workflow db-heartbeat "$WORKFLOW" "$DB" plan planner
 cargo run -- workflow db-complete "$WORKFLOW" "$DB" plan planner artifact://plan.md
 cargo run -- workflow db-ready "$WORKFLOW" "$DB"
 cargo run -- workflow db-replay "$WORKFLOW" "$DB"
 ```
 
-SQLite claims are atomic across processes sharing the same database file on a supported local filesystem. This is not yet a distributed lease service: claims do not expire, worker heartbeats are not implemented, and SQLite should not be placed on an arbitrary network filesystem. For multi-host execution, move the coordinator to a managed transactional database and add lease expiry/heartbeat semantics.
+SQLite claims and lease updates are atomic across processes sharing the same database file on a supported local filesystem. This is still a single-host coordination backend, not a distributed multi-host service. SQLite should not be placed on an arbitrary network filesystem. For multi-host execution, move the coordinator to a managed transactional database and add authenticated worker identities and server-side authorization.
 
 **Current storage boundary:** this is a local, single-writer JSONL log. It is not a multi-process transactional store, a cryptographically tamper-evident ledger, or a remote database. Evidence references are recorded but not fetched or independently verified. Do not share one event file between concurrent workers. A future hosted coordinator should move persistence behind a transactional store and use atomic claims/leases.
 
