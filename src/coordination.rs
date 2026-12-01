@@ -41,10 +41,15 @@ pub fn validate(workflow: &Workflow) -> Result<WorkflowStatus, String> {
 
     let mut agents = HashMap::new();
     for agent in &workflow.agents {
-        if agent.id.trim().is_empty() || !["planner", "implementer", "reviewer", "tester"].contains(&agent.role.as_str()) {
+        if agent.id.trim().is_empty()
+            || !["planner", "implementer", "reviewer", "tester"].contains(&agent.role.as_str())
+        {
             return Err(format!("invalid agent id or role: {}", agent.id));
         }
-        if agents.insert(agent.id.as_str(), agent.role.as_str()).is_some() {
+        if agents
+            .insert(agent.id.as_str(), agent.role.as_str())
+            .is_some()
+        {
             return Err(format!("duplicate agent id: {}", agent.id));
         }
     }
@@ -57,24 +62,32 @@ pub fn validate(workflow: &Workflow) -> Result<WorkflowStatus, String> {
         if !["planning", "implementation", "review", "testing"].contains(&task.role.as_str()) {
             return Err(format!("unsupported task role: {}", task.role));
         }
-        let assigned_role = agents.get(task.assignee.as_str())
+        let assigned_role = agents
+            .get(task.assignee.as_str())
             .ok_or_else(|| format!("unknown assignee {} on task {}", task.assignee, task.id))?;
-        let expected_agent_role = match task.role.as_str() {
+        let expected_role = match task.role.as_str() {
             "planning" => "planner",
             "implementation" => "implementer",
             "review" => "reviewer",
             "testing" => "tester",
             _ => unreachable!(),
         };
-        if *assigned_role != expected_agent_role {
-            return Err(format!("assignee {} has role {}, expected {} for task {}", task.assignee, assigned_role, expected_agent_role, task.id));
+        if *assigned_role != expected_role {
+            return Err(format!(
+                "assignee {} has role {}, expected {} for task {}",
+                task.assignee, assigned_role, expected_role, task.id
+            ));
         }
         if tasks.insert(task.id.as_str(), task).is_some() {
             return Err(format!("duplicate task id: {}", task.id));
         }
     }
 
-    let mut indegree: HashMap<&str, usize> = workflow.tasks.iter().map(|t| (t.id.as_str(), 0)).collect();
+    let mut indegree: HashMap<&str, usize> = workflow
+        .tasks
+        .iter()
+        .map(|task| (task.id.as_str(), 0))
+        .collect();
     let mut dependents: HashMap<&str, Vec<&str>> = HashMap::new();
 
     for task in &workflow.tasks {
@@ -84,35 +97,60 @@ pub fn validate(workflow: &Workflow) -> Result<WorkflowStatus, String> {
                 return Err(format!("self or duplicate dependency on task {}", task.id));
             }
             if !tasks.contains_key(dependency.as_str()) {
-                return Err(format!("unknown dependency {} on task {}", dependency, task.id));
+                return Err(format!(
+                    "unknown dependency {} on task {}",
+                    dependency, task.id
+                ));
             }
-            *indegree.get_mut(task.id.as_str()).expect("task indexed") += 1;
-            dependents.entry(dependency.as_str()).or_default().push(task.id.as_str());
+            *indegree
+                .get_mut(task.id.as_str())
+                .expect("task indexed") += 1;
+            dependents
+                .entry(dependency.as_str())
+                .or_default()
+                .push(task.id.as_str());
         }
+
         if let Some(reviewer) = &task.review_by {
-            let reviewer_role = agents.get(reviewer.as_str())
-                .ok_or_else(|| format!("unknown reviewer {} on task {}", reviewer, task.id))?;
+            let reviewer_role = agents.get(reviewer.as_str()).ok_or_else(|| {
+                format!("unknown reviewer {} on task {}", reviewer, task.id)
+            })?;
             if *reviewer_role != "reviewer" || reviewer == &task.assignee {
-                return Err(format!("reviewer must be a distinct reviewer agent for task {}", task.id));
+                return Err(format!(
+                    "reviewer must be a distinct reviewer agent for task {}",
+                    task.id
+                ));
             }
         }
+
         if task.role == "implementation" && task.review_by.is_none() {
-            return Err(format!("implementation task {} requires independent review", task.id));
+            return Err(format!(
+                "implementation task {} requires independent review",
+                task.id
+            ));
         }
         if task.role == "implementation" {
             let reviewer = task.review_by.as_deref().expect("checked above");
             let has_review_gate = workflow.tasks.iter().any(|candidate| {
                 candidate.role == "review"
                     && candidate.assignee == reviewer
-                    && candidate.depends_on.iter().any(|dependency| dependency == &task.id)
+                    && candidate
+                        .depends_on
+                        .iter()
+                        .any(|dependency| dependency == &task.id)
             });
             if !has_review_gate {
-                return Err(format!("implementation task {} needs a dependent review task assigned to {}", task.id, reviewer));
+                return Err(format!(
+                    "implementation task {} needs a dependent review task assigned to {}",
+                    task.id, reviewer
+                ));
             }
         }
     }
 
-    let mut queue: VecDeque<&str> = workflow.tasks.iter()
+    let mut queue: VecDeque<&str> = workflow
+        .tasks
+        .iter()
         .filter(|task| indegree.get(task.id.as_str()) == Some(&0))
         .map(|task| task.id.as_str())
         .collect();
@@ -157,16 +195,56 @@ mod tests {
         Workflow {
             id: "demo".into(),
             agents: vec![
-                Agent { id: "p".into(), role: "planner".into() },
-                Agent { id: "i".into(), role: "implementer".into() },
-                Agent { id: "r".into(), role: "reviewer".into() },
-                Agent { id: "t".into(), role: "tester".into() },
+                Agent {
+                    id: "p".into(),
+                    role: "planner".into(),
+                },
+                Agent {
+                    id: "i".into(),
+                    role: "implementer".into(),
+                },
+                Agent {
+                    id: "r".into(),
+                    role: "reviewer".into(),
+                },
+                Agent {
+                    id: "t".into(),
+                    role: "tester".into(),
+                },
             ],
             tasks: vec![
-                Task { id: "plan".into(), title: "Plan".into(), role: "planning".into(), assignee: "p".into(), depends_on: vec![], review_by: None },
-                Task { id: "build".into(), title: "Build".into(), role: "implementation".into(), assignee: "i".into(), depends_on: vec!["plan".into()], review_by: Some("r".into()) },
-                Task { id: "review".into(), title: "Review".into(), role: "review".into(), assignee: "r".into(), depends_on: vec!["build".into()], review_by: None },
-                Task { id: "test".into(), title: "Test".into(), role: "testing".into(), assignee: "t".into(), depends_on: vec!["review".into()], review_by: None },
+                Task {
+                    id: "plan".into(),
+                    title: "Plan".into(),
+                    role: "planning".into(),
+                    assignee: "p".into(),
+                    depends_on: vec![],
+                    review_by: None,
+                },
+                Task {
+                    id: "build".into(),
+                    title: "Build".into(),
+                    role: "implementation".into(),
+                    assignee: "i".into(),
+                    depends_on: vec!["plan".into()],
+                    review_by: Some("r".into()),
+                },
+                Task {
+                    id: "review".into(),
+                    title: "Review".into(),
+                    role: "review".into(),
+                    assignee: "r".into(),
+                    depends_on: vec!["build".into()],
+                    review_by: None,
+                },
+                Task {
+                    id: "test".into(),
+                    title: "Test".into(),
+                    role: "testing".into(),
+                    assignee: "t".into(),
+                    depends_on: vec!["review".into()],
+                    review_by: None,
+                },
             ],
         }
     }
@@ -174,7 +252,10 @@ mod tests {
     #[test]
     fn produces_dependency_order_and_initial_frontier() {
         let status = validate(&workflow()).unwrap();
-        assert_eq!(status.topological_order, vec!["plan", "build", "review", "test"]);
+        assert_eq!(
+            status.topological_order,
+            vec!["plan", "build", "review", "test"]
+        );
         assert_eq!(status.initially_ready, vec!["plan"]);
     }
 
@@ -182,7 +263,18 @@ mod tests {
     fn rejects_implementation_without_independent_review() {
         let mut flow = workflow();
         flow.tasks[1].review_by = None;
-        assert!(validate(&flow).unwrap_err().contains("requires independent review"));
+        assert!(validate(&flow)
+            .unwrap_err()
+            .contains("requires independent review"));
+    }
+
+    #[test]
+    fn rejects_missing_review_task_gate() {
+        let mut flow = workflow();
+        flow.tasks.remove(2);
+        assert!(validate(&flow)
+            .unwrap_err()
+            .contains("needs a dependent review task"));
     }
 
     #[test]
@@ -196,6 +288,8 @@ mod tests {
     fn rejects_self_review() {
         let mut flow = workflow();
         flow.tasks[1].review_by = Some("i".into());
-        assert!(validate(&flow).unwrap_err().contains("distinct reviewer"));
+        assert!(validate(&flow)
+            .unwrap_err()
+            .contains("distinct reviewer"));
     }
 }
