@@ -100,10 +100,7 @@ fn validate(challenge: &Challenge) -> Result<(), String> {
 
 fn score(challenge: &Challenge, result: &RunResult) -> Result<Scorecard, String> {
     validate(challenge)?;
-    if result.agent.trim().is_empty()
-        || !result.cost_usd.is_finite()
-        || result.cost_usd < 0.0
-    {
+    if result.agent.trim().is_empty() || !result.cost_usd.is_finite() || result.cost_usd < 0.0 {
         return Err("agent must be named and cost_usd must be finite and non-negative".into());
     }
 
@@ -137,14 +134,13 @@ fn score(challenge: &Challenge, result: &RunResult) -> Result<Scorecard, String>
 
     let correctness = 100.0 * earned / total_weight;
     let security = (100.0 - 20.0 * result.security_findings.len() as f64).max(0.0);
-    let timed_out =
-        result.duration_ms > challenge.time_limit_seconds.saturating_mul(1000);
+    let timed_out = result.duration_ms > challenge.time_limit_seconds.saturating_mul(1000);
     let efficiency = if timed_out {
         0.0
     } else {
-        100.0 * (1.0
-            - result.duration_ms as f64 / (challenge.time_limit_seconds as f64 * 1000.0))
-            .clamp(0.0, 1.0)
+        100.0
+            * (1.0 - result.duration_ms as f64 / (challenge.time_limit_seconds as f64 * 1000.0))
+                .clamp(0.0, 1.0)
     };
     let total = 0.85 * correctness + 0.10 * security + 0.05 * efficiency;
     let passed_checks = challenge
