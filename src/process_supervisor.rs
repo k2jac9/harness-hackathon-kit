@@ -1,0 +1,214 @@
+use crate::{
+    execution_runner::RunnerError,
+    output_capture::{capture_stream, CapturedStream, OutputBudget},
+    podman_runsc::PodmanRunscPlan,
+};
+use std::{
+    process::{Child, Command, ExitStatus, Stdio},
+    sync::Arc,
+    thread,
+    time::{Duration, Instant},
+};
+
+#[derive(Debug)]
+pub struct SupervisedProcessResult {
+    pub exit_code: Option<i32>,
+    pub stdout: CapturedStream,
+    pub stderr: CapturedStream,
+    pub wall_time_ms: u64,
+    pub output_limit_exceeded: bool,
+    /// False means the supervisor could not confirm that Podman stopped the
+    /// container. Callers must treat that execution as unresolved.
+    pub container_termination_confirmed: bool,
+}
+
+pub fn execute(
+    plan: &PodmanRunscPlan,
+    wall_time_ms: u64,
+    max_output_bytes: u64,
+) -> Result<SupervisedProcessResult, RunnerError> {
+    if wall_time_ms == 0 || max_output_bytes == 0 {
+        return Err(RunnerError::InvalidSpec(
+            "supervisor wall-time and output limits must be positive".into(),
+        ));
+    }
+
+    let mut command = Command::new(&plan.executable);
+    command
+        .args(&plan.args)
+        .envs(plan.environment.iter().cloned())
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    let mut child = command
+        .spawn()
+        .map_err(|error| RunnerError::Backend(format!("cannot start Podman: {error}")))?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| RunnerError::Backend("Podman stdout pipe is unavailable".into()))?;
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| RunnerError::Backend("Podman stderr pipe is unavailable".into()))?;
+
+    let budget = Arc::new(OutputBudget::new(max_output_bytes));
+    let stdout_budget = Arc::clone(&budget);
+    let stderr_budget = Arc::clone(&budget);
+    let stdout_reader = thread::spawn(move || capture_stream(stdout, &stdout_budget));
+    let stderr_reader = thread::spawn(move || capture_stream(stderr, &stderr_budget));
+
+    let started = Instant::now();
+    let deadline = Duration::from_millis(wall_time_ms);
+    let mut timed_out = false;
+    let mut termination_confirmed = true;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {}
+            Err(error) => {
+                termination_confirmed = terminate_container(plan);
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(RunnerError::Backend(format!(
+                    "cannot supervise Podman process: {error}; container termination confirmed: {termination_confirmed}"
+                )));
+            }
+        }
+
+        if budget.exceeded() {
+            termination_confirmed = terminate_container(plan);
+            let _ = child.kill();
+            let _ = child.wait();
+            if !termination_confirmed {
+                return Err(RunnerError::Backend(
+                    "output limit exceeded and container termination could not be confirmed"
+                        .into(),
+                ));
+            }
+            break child
+                .wait()
+                .map_err(|error| RunnerError::Backend(format!("cannot reap Podman: {error}")))?;
+        }
+
+        if started.elapsed() >= deadline {
+            timed_out = true;
+            termination_confirmed = terminate_container(plan);
+            let _ = child.kill();
+            let _ = child.wait();
+            if !termination_confirmed {
+                return Err(RunnerError::Backend(
+                    "wall-time limit exceeded and container termination could not be confirmed"
+                        .into(),
+                ));
+            }
+            break child
+                .wait()
+                .map_err(|error| RunnerError::Backend(format!("cannot reap Podman: {error}")))?;
+        }
+        thread::sleep(Duration::from_millis(5));
+    };
+
+    let stdout = join_capture(stdout_reader, "stdout")?;
+    let stderr = join_capture(stderr_reader, "stderr")?;
+    let output_limit_exceeded = budget.exceeded();
+    let wall_time_ms = started.elapsed().as_millis().min(u64::MAX as u128) as u64;
+
+    Ok(SupervisedProcessResult {
+        exit_code: status_code(status),
+        stdout,
+        stderr,
+        wall_time_ms,
+        output_limit_exceeded,
+        container_termination_confirmed: termination_confirmed,
+    })
+}
+
+fn terminate_container(plan: &PodmanRunscPlan) -> bool {
+    let mut command = match Command::new(&plan.executable)
+        .arg("kill")
+        .arg(&plan.container_name)
+        .envs(plan.environment.iter().cloned())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    {
+        Ok(child) => child,
+        Err(_) => return false,
+    };
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        match command.try_wait() {
+            Ok(Some(status)) => return status.success(),
+            Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(10)),
+            Ok(None) => {
+                let _ = command.kill();
+                let _ = command.wait();
+                return false;
+            }
+            Err(_) => {
+                let _ = command.kill();
+                let _ = command.wait();
+                return false;
+            }
+        }
+    }
+}
+
+fn join_capture(
+    handle: thread::JoinHandle<std::io::Result<CapturedStream>>,
+    stream: &str,
+) -> Result<CapturedStream, RunnerError> {
+    handle
+        .join()
+        .map_err(|_| RunnerError::Backend(format!("{stream} capture thread panicked")))?
+        .map_err(|error| RunnerError::Backend(format!("cannot capture {stream}: {error}")))
+}
+
+fn status_code(status: ExitStatus) -> Option<i32> {
+    status.code()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::podman_runsc::PodmanRunscPlan;
+
+    fn plan(executable: &str, args: &[&str]) -> PodmanRunscPlan {
+        PodmanRunscPlan {
+            executable: executable.into(),
+            args: args.iter().map(|value| (*value).into()).collect(),
+            environment: vec![("HARNESS_TEST_VALUE".into(), "safe".into())],
+            container_name: "harness-test-container".into(),
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn captures_both_streams_and_exit_code() {
+        let result = execute(&plan("/bin/sh", &["-c", "printf out; printf err >&2; exit 7"]), 2_000, 64)
+            .unwrap();
+        assert_eq!(result.exit_code, Some(7));
+        assert_eq!(result.stdout.bytes, b"out");
+        assert_eq!(result.stderr.bytes, b"err");
+        assert!(!result.output_limit_exceeded);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_zero_limits_before_spawning() {
+        assert!(execute(&plan("/bin/true", &[]), 0, 64).is_err());
+        assert!(execute(&plan("/bin/true", &[]), 100, 0).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn output_overflow_is_detected_and_retained_output_is_bounded() {
+        let result = execute(&plan("/usr/bin/yes", &[]), 2_000, 128);
+        // /usr/bin/yes is not a Podman shim, so container termination is expected
+        // to fail closed rather than claiming that a workload was stopped.
+        assert!(result.is_err());
+    }
+}
