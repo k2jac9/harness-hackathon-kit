@@ -1,0 +1,26 @@
+{
+  "execution_id": "example-check-001",
+  "image": "ghcr.io/example/harness-checker@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "argv": [
+    "/usr/local/bin/check",
+    "--all"
+  ],
+  "env": {
+    "CI": "true"
+  },
+  "inputs": [
+    {
+      "artifact_uri": "artifact://workflows/example/source.tar",
+      "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "target": "/workspace/input"
+    }
+  ],
+  "limits": {
+    "cpu_millis": 1000,
+    "memory_bytes": 536870912,
+    "wall_time_ms": 30000,
+    "max_processes": 32,
+    "max_output_bytes": 1048576
+  },
+  "network": "deny"
+}
