@@ -26,4 +26,4 @@ jobs:
         with:
           components: rustfmt, clippy
       - name: Verify
-        run: ./scripts/verify.sh
+        run: bash scripts/verify.sh
