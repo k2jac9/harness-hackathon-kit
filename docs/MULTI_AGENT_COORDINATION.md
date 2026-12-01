@@ -170,3 +170,8 @@ cargo run -- runner stage-plan \
 ```
 
 This command stages files and prints a launch plan; it does not start Podman or execute the workload. The source and staging roots must be provisioned and writable only by the trusted runner service. Output collection, bounded streaming capture, authoritative cgroup measurements, host preflight, and audited execution dispatch remain outstanding. The launch plan is not yet a production sandbox.
+
+
+### cgroup v2 measurement foundation
+
+The `cgroup_v2` module reads kernel-maintained `memory.current`, `memory.peak`, `pids.current`, `cpu.stat`, `memory.events`, and `pids.events` counters. It rejects missing or malformed files rather than reporting fabricated zeroes. The reader is currently a tested parsing foundation only: the Podman process is not yet wired to discover and sample its container cgroup, so these values are not yet included in execution results. In particular, `pids.current` is a point-in-time count, not a historical peak.
