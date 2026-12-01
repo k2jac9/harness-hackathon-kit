@@ -1,0 +1,352 @@
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum NetworkPolicy {
+    Deny,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct InputMount {
+    /// Immutable artifact reference. The backend must verify its digest before mounting.
+    pub artifact_uri: String,
+    pub sha256: String,
+    /// Absolute path inside the isolated container, never a host path.
+    pub target: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ExecutionLimits {
+    pub cpu_millis: u32,
+    pub memory_bytes: u64,
+    pub wall_time_ms: u64,
+    pub max_processes: u32,
+    pub max_output_bytes: u64,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExecutionSpec {
+    pub execution_id: String,
+    /// OCI image pinned by immutable sha256 digest, never a mutable tag.
+    pub image: String,
+    /// Direct argv invocation. Shell command strings are not accepted.
+    pub argv: Vec<String>,
+    /// Explicit non-secret environment. Credentials must be injected by the backend.
+    #[serde(default)]
+    pub env: BTreeMap<String, String>,
+    #[serde(default)]
+    pub inputs: Vec<InputMount>,
+    pub limits: ExecutionLimits,
+    pub network: NetworkPolicy,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct BackendCapabilities {
+    pub immutable_images: bool,
+    pub cpu_limits: bool,
+    pub memory_limits: bool,
+    pub wall_time_limits: bool,
+    pub process_limits: bool,
+    pub output_limits: bool,
+    pub read_only_inputs: bool,
+    pub network_isolation: bool,
+}
+
+impl BackendCapabilities {
+    fn supports_required_isolation(&self) -> bool {
+        self.immutable_images
+            && self.cpu_limits
+            && self.memory_limits
+            && self.wall_time_limits
+            && self.process_limits
+            && self.output_limits
+            && self.read_only_inputs
+            && self.network_isolation
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ExecutionMeasurements {
+    pub wall_time_ms: u64,
+    pub peak_memory_bytes: u64,
+    pub process_count: u32,
+    pub output_bytes: u64,
+    pub timed_out: bool,
+    pub memory_limit_exceeded: bool,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ExecutionResult {
+    pub execution_id: String,
+    pub exit_code: Option<i32>,
+    pub measurements: ExecutionMeasurements,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RunnerError {
+    InvalidSpec(String),
+    IsolationUnavailable,
+    Backend(String),
+    LimitViolation(String),
+}
+
+impl std::fmt::Display for RunnerError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::InvalidSpec(message) => write!(f, "invalid execution spec: {message}"),
+            Self::IsolationUnavailable => write!(f, "backend does not provide required isolation"),
+            Self::Backend(message) => write!(f, "execution backend error: {message}"),
+            Self::LimitViolation(message) => write!(f, "execution limit violation: {message}"),
+        }
+    }
+}
+
+impl std::error::Error for RunnerError {}
+
+/// An implementation must enforce each advertised capability outside the workload.
+/// A capability declaration is an assertion by the backend, not proof of isolation.
+pub trait ExecutionBackend {
+    fn name(&self) -> &'static str;
+    fn capabilities(&self) -> BackendCapabilities;
+    fn execute(&self, spec: &ExecutionSpec) -> Result<ExecutionResult, RunnerError>;
+}
+
+pub fn validate_spec(spec: &ExecutionSpec) -> Result<(), RunnerError> {
+    if spec.execution_id.trim().is_empty() {
+        return Err(RunnerError::InvalidSpec("execution_id must be non-empty".into()));
+    }
+    let (image_name, digest) = spec.image.rsplit_once("@sha256:").ok_or_else(|| {
+        RunnerError::InvalidSpec("image must be pinned with @sha256:<64 lowercase hex>".into())
+    })?;
+    if image_name.is_empty()
+        || digest.len() != 64
+        || !digest.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        return Err(RunnerError::InvalidSpec("image digest is malformed".into()));
+    }
+    if spec.argv.is_empty() || spec.argv[0].trim().is_empty() {
+        return Err(RunnerError::InvalidSpec("argv must include an executable".into()));
+    }
+    if spec.argv.iter().any(|arg| arg.contains('\0')) {
+        return Err(RunnerError::InvalidSpec("argv must not contain NUL bytes".into()));
+    }
+    let executable = spec.argv[0].rsplit('/').next().unwrap_or(&spec.argv[0]);
+    if ["sh", "bash", "dash", "zsh", "fish", "cmd", "powershell", "pwsh"]
+        .contains(&executable)
+    {
+        return Err(RunnerError::InvalidSpec(
+            "shell interpreters are not accepted as the entrypoint".into(),
+        ));
+    }
+    if spec.limits.cpu_millis == 0
+        || spec.limits.memory_bytes == 0
+        || spec.limits.wall_time_ms == 0
+        || spec.limits.max_processes == 0
+        || spec.limits.max_output_bytes == 0
+    {
+        return Err(RunnerError::InvalidSpec("all execution limits must be positive".into()));
+    }
+    for (key, value) in &spec.env {
+        if key.is_empty()
+            || !key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            || key.as_bytes()[0].is_ascii_digit()
+            || value.contains('\0')
+        {
+            return Err(RunnerError::InvalidSpec("environment contains an invalid key or value".into()));
+        }
+    }
+    let mut targets = std::collections::HashSet::new();
+    for input in &spec.inputs {
+        if !(input.artifact_uri.starts_with("artifact://") || input.artifact_uri.starts_with("https://")) {
+            return Err(RunnerError::InvalidSpec("input must use artifact:// or https://".into()));
+        }
+        if input.artifact_uri.contains("..") || input.artifact_uri.contains('\\') {
+            return Err(RunnerError::InvalidSpec("input URI contains traversal syntax".into()));
+        }
+        if input.sha256.len() != 64
+            || !input.sha256.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        {
+            return Err(RunnerError::InvalidSpec("input SHA-256 digest is malformed".into()));
+        }
+        if !input.target.starts_with('/')
+            || input.target == "/"
+            || input.target.split('/').any(|part| part == "." || part == "..")
+            || !targets.insert(&input.target)
+        {
+            return Err(RunnerError::InvalidSpec("input targets must be unique, absolute, and traversal-free".into()));
+        }
+    }
+    Ok(())
+}
+
+pub fn execute_isolated<B: ExecutionBackend>(
+    backend: &B,
+    spec: &ExecutionSpec,
+) -> Result<ExecutionResult, RunnerError> {
+    validate_spec(spec)?;
+    if !backend.capabilities().supports_required_isolation() {
+        return Err(RunnerError::IsolationUnavailable);
+    }
+    let result = backend.execute(spec)?;
+    if result.execution_id != spec.execution_id {
+        return Err(RunnerError::Backend("result execution_id does not match request".into()));
+    }
+    let m = &result.measurements;
+    if m.wall_time_ms > spec.limits.wall_time_ms
+        || m.peak_memory_bytes > spec.limits.memory_bytes
+        || m.process_count > spec.limits.max_processes
+        || m.output_bytes > spec.limits.max_output_bytes
+        || m.timed_out
+        || m.memory_limit_exceeded
+    {
+        return Err(RunnerError::LimitViolation(
+            "backend-reported measurements exceed the requested limits".into(),
+        ));
+    }
+    Ok(result)
+}
+
+/// Deliberately non-executing backend used to prove that missing isolation fails closed.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct UnavailableBackend;
+
+impl ExecutionBackend for UnavailableBackend {
+    fn name(&self) -> &'static str {
+        "unavailable"
+    }
+
+    fn capabilities(&self) -> BackendCapabilities {
+        BackendCapabilities {
+            immutable_images: false,
+            cpu_limits: false,
+            memory_limits: false,
+            wall_time_limits: false,
+            process_limits: false,
+            output_limits: false,
+            read_only_inputs: false,
+            network_isolation: false,
+        }
+    }
+
+    fn execute(&self, _spec: &ExecutionSpec) -> Result<ExecutionResult, RunnerError> {
+        Err(RunnerError::IsolationUnavailable)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn spec() -> ExecutionSpec {
+        ExecutionSpec {
+            execution_id: "exec-1".into(),
+            image: format!("ghcr.io/example/runner@sha256:{}", "a".repeat(64)),
+            argv: vec!["/usr/local/bin/check".into(), "--all".into()],
+            env: BTreeMap::new(),
+            inputs: vec![InputMount {
+                artifact_uri: "artifact://inputs/source.tar".into(),
+                sha256: "b".repeat(64),
+                target: "/workspace/input".into(),
+            }],
+            limits: ExecutionLimits {
+                cpu_millis: 1_000,
+                memory_bytes: 512 * 1024 * 1024,
+                wall_time_ms: 30_000,
+                max_processes: 32,
+                max_output_bytes: 1024 * 1024,
+            },
+            network: NetworkPolicy::Deny,
+        }
+    }
+
+    struct TestBackend {
+        measurements: ExecutionMeasurements,
+    }
+
+    impl ExecutionBackend for TestBackend {
+        fn name(&self) -> &'static str { "test-only" }
+        fn capabilities(&self) -> BackendCapabilities {
+            BackendCapabilities {
+                immutable_images: true, cpu_limits: true, memory_limits: true,
+                wall_time_limits: true, process_limits: true, output_limits: true,
+                read_only_inputs: true, network_isolation: true,
+            }
+        }
+        fn execute(&self, spec: &ExecutionSpec) -> Result<ExecutionResult, RunnerError> {
+            Ok(ExecutionResult {
+                execution_id: spec.execution_id.clone(),
+                exit_code: Some(0),
+                measurements: self.measurements.clone(),
+            })
+        }
+    }
+
+    fn measurements() -> ExecutionMeasurements {
+        ExecutionMeasurements {
+            wall_time_ms: 500,
+            peak_memory_bytes: 1024,
+            process_count: 1,
+            output_bytes: 10,
+            timed_out: false,
+            memory_limit_exceeded: false,
+        }
+    }
+
+    #[test]
+    fn validates_digest_pinned_execution_spec() {
+        assert!(validate_spec(&spec()).is_ok());
+    }
+
+    #[test]
+    fn rejects_mutable_image_tags() {
+        let mut spec = spec();
+        spec.image = "ghcr.io/example/runner:latest".into();
+        assert!(validate_spec(&spec).is_err());
+    }
+
+    #[test]
+    fn rejects_shell_entrypoints() {
+        let mut spec = spec();
+        spec.argv[0] = "/bin/sh".into();
+        assert!(validate_spec(&spec).is_err());
+    }
+
+    #[test]
+    fn rejects_path_traversal_mounts() {
+        let mut spec = spec();
+        spec.inputs[0].target = "/workspace/../host".into();
+        assert!(validate_spec(&spec).is_err());
+    }
+
+    #[test]
+    fn fails_closed_without_isolation_capabilities() {
+        assert_eq!(
+            execute_isolated(&UnavailableBackend, &spec()).unwrap_err(),
+            RunnerError::IsolationUnavailable
+        );
+    }
+
+    #[test]
+    fn accepts_results_within_enforced_limits() {
+        let backend = TestBackend { measurements: measurements() };
+        assert!(execute_isolated(&backend, &spec()).is_ok());
+    }
+
+    #[test]
+    fn rejects_reported_resource_limit_breaches() {
+        let mut measured = measurements();
+        measured.peak_memory_bytes = 600 * 1024 * 1024;
+        let backend = TestBackend { measurements: measured };
+        assert!(matches!(
+            execute_isolated(&backend, &spec()),
+            Err(RunnerError::LimitViolation(_))
+        ));
+    }
+}
