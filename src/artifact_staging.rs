@@ -38,6 +38,16 @@ pub fn stage_inputs(
     let execution_dir = staging_root.join(execution_key);
     fs::create_dir_all(&execution_dir)
         .map_err(|e| RunnerError::Backend(format!("cannot create execution staging directory: {e}")))?;
+    let execution_dir = execution_dir.canonicalize()
+        .map_err(|e| RunnerError::Backend(format!("cannot resolve execution staging directory: {e}")))?;
+    if !execution_dir.starts_with(&staging_root) {
+        return Err(RunnerError::InvalidSpec("staging directory escaped the trusted staging root".into()));
+    }
+    let mut dir_permissions = fs::metadata(&execution_dir)
+        .map_err(|e| RunnerError::Backend(format!("cannot inspect staging directory: {e}")))?.permissions();
+    dir_permissions.set_readonly(false);
+    fs::set_permissions(&execution_dir, dir_permissions)
+        .map_err(|e| RunnerError::Backend(format!("cannot secure staging directory: {e}")))?;
 
     let mut staged = Vec::with_capacity(spec.inputs.len());
     for input in &spec.inputs {
@@ -53,7 +63,9 @@ pub fn stage_inputs(
         // The destination name is derived only from the expected digest, not user input.
         let destination = execution_dir.join(format!("{}.blob", input.sha256));
         if destination.exists() {
-            if !destination.is_file() || digest_file(&destination)? != input.sha256 {
+            let metadata = fs::symlink_metadata(&destination)
+                .map_err(|e| RunnerError::Backend(format!("cannot inspect staged artifact: {e}")))?;
+            if metadata.file_type().is_symlink() || !metadata.is_file() || digest_file(&destination)? != input.sha256 {
                 return Err(RunnerError::Backend("existing staged artifact is not trustworthy".into()));
             }
         } else {
@@ -89,7 +101,7 @@ pub fn stage_inputs(
 fn artifact_relative_path(uri: &str) -> Result<PathBuf, RunnerError> {
     let raw = uri.strip_prefix("artifact://")
         .ok_or_else(|| RunnerError::InvalidSpec("only artifact:// inputs can be staged locally".into()))?;
-    if raw.is_empty() || raw.contains(['?', '#', '%', '\\\\', ':']) {
+    if raw.is_empty() || raw.chars().any(|c| matches!(c, '?' | '#' | '%' | '\\\\' | ':')) {
         return Err(RunnerError::InvalidSpec("artifact URI contains unsupported syntax".into()));
     }
     let mut relative = PathBuf::new();
