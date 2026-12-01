@@ -148,7 +148,7 @@ Before dispatch, `execute_isolated` validates the specification and requires the
 cargo run -- runner plan examples/execution/no-input-spec.json /usr/bin/podman /usr/bin/runsc /etc/harness-arena/seccomp.json
 ```
 
-The plan includes digest-pinned local images, gVisor OCI runtime selection, gVisor network isolation and OCI seccomp, Podman network denial, read-only root filesystem, non-root UID/GID, automatic user namespace, dropped capabilities, no-new-privileges, CPU/memory/PID limits, and a wall-time timeout. Environment values are redacted in CLI output. The plan command does not execute workloads or probe the host. Artifact staging, bounded output capture, authoritative resource measurement, backend preflight, and an audited production dispatch path are still outstanding. Do not treat this plan as a production backend or pass untrusted workloads to it.
+The plan includes digest-pinned local images, gVisor OCI runtime selection, gVisor network isolation and OCI seccomp, Podman network denial, read-only root filesystem, non-root UID/GID, automatic user namespace, dropped capabilities, no-new-privileges, CPU/memory/PID limits, and a wall-time timeout. Environment values are redacted in CLI output. The plan command does not execute workloads or probe the host. Artifact staging and a standalone bounded process-supervision primitive now exist. The supervisor can enforce a wall-clock deadline, share one stdout/stderr retention budget, and request container termination by its explicit name. It is not yet connected to a CLI or an enabled execution backend. Authoritative cgroup measurements, host preflight, verified cleanup semantics, and an audited production dispatch path remain outstanding. Do not treat this plan as a production backend or pass untrusted workloads to it.
 
 **Important security boundary:** capability declarations are assertions made by a backend implementation, not cryptographic proof that it enforces isolation. This repository does not yet include a production sandbox backend. Do not run untrusted code until a backend has been implemented and independently tested against host escape, privilege escalation, resource exhaustion, filesystem access, namespace isolation, seccomp enforcement, and network egress. Suitable deployment candidates include a hardened rootless container runtime, gVisor, or a dedicated managed execution service. The coordinator must never mount a host container socket or execute agent-provided shell strings.
 
@@ -169,7 +169,7 @@ cargo run -- runner stage-plan \
   /etc/harness-arena/seccomp.json
 ```
 
-This command stages files and prints a launch plan; it does not start Podman or execute the workload. The source and staging roots must be provisioned and writable only by the trusted runner service. Output collection, bounded streaming capture, authoritative cgroup measurements, host preflight, and audited execution dispatch remain outstanding. The launch plan is not yet a production sandbox.
+This command stages files and prints a launch plan; it does not start Podman or execute the workload. The source and staging roots must be provisioned and writable only by the trusted runner service. The staging command still does not execute workloads. A separate process-supervision module now drains stdout and stderr concurrently under one shared retention budget, watches the wall-time deadline, and requests `podman kill <container-name>` on overflow or timeout. If it cannot confirm termination, it returns an error rather than claiming success. This module is not yet wired into a user-facing execution command. Authoritative cgroup measurements, host preflight, cleanup-race testing, and audited execution dispatch remain outstanding. The launch plan is not yet a production sandbox.
 
 
 ### cgroup v2 measurement foundation
@@ -179,4 +179,9 @@ The `cgroup_v2` module reads kernel-maintained `memory.current`, `memory.peak`, 
 
 ### Bounded output capture primitive
 
-The `output_capture` module provides concurrent stdout/stderr readers that share one byte budget. It retains at most the configured total, continues draining both pipes to avoid child-process deadlocks, and exposes an overflow flag. The eventual process supervisor must observe that flag and terminate the workload; this primitive is not yet wired to a live Podman process, so output limits are not yet advertised as enforced.
+The `output_capture` module provides concurrent stdout/stderr readers that share one byte budget. It retains at most the configured total, continues draining both pipes to avoid child-process deadlocks, and exposes an overflow flag. The process supervisor consumes the overflow flag and requests termination of the named Podman container. The primitive is unit-tested, but it is not yet wired into the CLI or a backend with complete resource measurements, so the repository does not yet advertise production output-limit enforcement.
+
+
+### Supervised Podman process primitive
+
+The `process_supervisor` module starts the prepared Podman command directly (no shell), injects only the declared environment entries, captures stdout and stderr on separate reader threads, and applies one shared retained-output budget. It monitors the wall-time deadline and uses the plan's explicit container name with `podman kill` when a live workload exceeds a limit. A failed termination request is surfaced as an error; it is never reported as a confirmed stop. The supervisor is currently a library primitive covered by CI tests, not a public execution command or a production `ExecutionBackend`. It does not yet discover the actual container cgroup, collect authoritative measurements, or run host preflight. The production capability gate therefore remains closed.
