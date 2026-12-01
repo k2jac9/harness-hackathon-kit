@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
@@ -25,15 +25,5 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-      - name: Generate and commit Cargo lockfile
-        run: |
-          cargo generate-lockfile
-          git add Cargo.lock
-          if ! git diff --cached --quiet; then
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git commit -m "Commit Cargo dependency lockfile"
-            git push origin HEAD:main
-          fi
       - name: Verify
         run: bash scripts/verify.sh
