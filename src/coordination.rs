@@ -284,6 +284,29 @@ mod tests {
     }
 
     #[test]
+    fn advances_ready_frontier_after_completion() {
+        let mut flow = workflow();
+        flow.completed_tasks = vec!["plan".into()];
+        assert_eq!(ready_tasks(&flow).unwrap(), vec!["build"]);
+    }
+
+    #[test]
+    fn rejects_completed_task_with_incomplete_dependency() {
+        let mut flow = workflow();
+        flow.completed_tasks = vec!["build".into()];
+        assert!(validate(&flow)
+            .unwrap_err()
+            .contains("incomplete dependencies"));
+    }
+
+    #[test]
+    fn rejects_duplicate_completed_task_ids() {
+        let mut flow = workflow();
+        flow.completed_tasks = vec!["plan".into(), "plan".into()];
+        assert!(validate(&flow).unwrap_err().contains("duplicates"));
+    }
+
+    #[test]
     fn rejects_implementation_without_independent_review() {
         let mut flow = workflow();
         flow.tasks[1].review_by = None;
