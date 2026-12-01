@@ -210,7 +210,10 @@ mod tests {
     use super::*;
     use crate::coordination::{Agent, Task};
     use std::{
-        sync::{atomic::{AtomicUsize, Ordering}, Arc, Barrier},
+        sync::{
+            atomic::{AtomicUsize, Ordering},
+            Arc, Barrier,
+        },
         thread,
     };
 
@@ -228,16 +231,56 @@ mod tests {
         Workflow {
             id: "sqlite-demo".into(),
             agents: vec![
-                Agent { id: "p".into(), role: "planner".into() },
-                Agent { id: "i".into(), role: "implementer".into() },
-                Agent { id: "r".into(), role: "reviewer".into() },
-                Agent { id: "t".into(), role: "tester".into() },
+                Agent {
+                    id: "p".into(),
+                    role: "planner".into(),
+                },
+                Agent {
+                    id: "i".into(),
+                    role: "implementer".into(),
+                },
+                Agent {
+                    id: "r".into(),
+                    role: "reviewer".into(),
+                },
+                Agent {
+                    id: "t".into(),
+                    role: "tester".into(),
+                },
             ],
             tasks: vec![
-                Task { id: "plan".into(), title: "Plan".into(), role: "planning".into(), assignee: "p".into(), depends_on: vec![], review_by: None },
-                Task { id: "build".into(), title: "Build".into(), role: "implementation".into(), assignee: "i".into(), depends_on: vec!["plan".into()], review_by: Some("r".into()) },
-                Task { id: "review".into(), title: "Review".into(), role: "review".into(), assignee: "r".into(), depends_on: vec!["build".into()], review_by: None },
-                Task { id: "test".into(), title: "Test".into(), role: "testing".into(), assignee: "t".into(), depends_on: vec!["review".into()], review_by: None },
+                Task {
+                    id: "plan".into(),
+                    title: "Plan".into(),
+                    role: "planning".into(),
+                    assignee: "p".into(),
+                    depends_on: vec![],
+                    review_by: None,
+                },
+                Task {
+                    id: "build".into(),
+                    title: "Build".into(),
+                    role: "implementation".into(),
+                    assignee: "i".into(),
+                    depends_on: vec!["plan".into()],
+                    review_by: Some("r".into()),
+                },
+                Task {
+                    id: "review".into(),
+                    title: "Review".into(),
+                    role: "review".into(),
+                    assignee: "r".into(),
+                    depends_on: vec!["build".into()],
+                    review_by: None,
+                },
+                Task {
+                    id: "test".into(),
+                    title: "Test".into(),
+                    role: "testing".into(),
+                    assignee: "t".into(),
+                    depends_on: vec!["review".into()],
+                    review_by: None,
+                },
             ],
             completed_tasks: vec![],
         }
@@ -255,7 +298,10 @@ mod tests {
         assert_eq!(progress.tasks["plan"].status, "completed");
 
         let reopened = WorkflowStore::open(&path).unwrap();
-        assert_eq!(reopened.replay(&workflow).unwrap().completed_tasks, vec!["plan"]);
+        assert_eq!(
+            reopened.replay(&workflow).unwrap().completed_tasks,
+            vec!["plan"]
+        );
         assert_eq!(reopened.ready_tasks(&workflow).unwrap(), vec!["build"]);
 
         drop(reopened);
