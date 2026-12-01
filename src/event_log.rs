@@ -7,7 +7,7 @@ use std::{
     path::Path,
 };
 
-#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum EventKind {
     Claimed,
@@ -101,15 +101,18 @@ pub fn replay_events(
             ));
         }
 
-        let state = tasks
-            .get_mut(&event.task_id)
+        let current = tasks
+            .get(&event.task_id)
             .expect("task progress initialized");
+        let current_status = current.status.clone();
+        let current_agent = current.agent_id.clone();
+
         match event.kind {
             EventKind::Claimed => {
-                if state.status == "claimed" || state.status == "completed" {
+                if current_status == "claimed" || current_status == "completed" {
                     return Err(format!(
                         "task {} cannot be claimed from state {}",
-                        event.task_id, state.status
+                        event.task_id, current_status
                     ));
                 }
                 if !event.evidence_refs.is_empty() || event.note.is_some() {
@@ -126,6 +129,9 @@ pub fn replay_events(
                         ));
                     }
                 }
+                let state = tasks
+                    .get_mut(&event.task_id)
+                    .expect("task progress initialized");
                 state.status = "claimed".into();
                 state.agent_id = Some(event.agent_id.clone());
                 state.attempts += 1;
@@ -133,7 +139,8 @@ pub fn replay_events(
                 state.note = None;
             }
             EventKind::Completed => {
-                if state.status != "claimed" || state.agent_id.as_deref() != Some(&event.agent_id)
+                if current_status != "claimed"
+                    || current_agent.as_deref() != Some(event.agent_id.as_str())
                 {
                     return Err(format!(
                         "task {} can only be completed by its active assignee",
@@ -144,13 +151,19 @@ pub fn replay_events(
                     || event.evidence_refs.iter().any(|item| item.trim().is_empty())
                     || event.note.is_some()
                 {
-                    return Err("completion requires non-empty evidence references and no note".into());
+                    return Err(
+                        "completion requires non-empty evidence references and no note".into(),
+                    );
                 }
+                let state = tasks
+                    .get_mut(&event.task_id)
+                    .expect("task progress initialized");
                 state.status = "completed".into();
                 state.evidence_refs = event.evidence_refs.clone();
             }
             EventKind::Failed => {
-                if state.status != "claimed" || state.agent_id.as_deref() != Some(&event.agent_id)
+                if current_status != "claimed"
+                    || current_agent.as_deref() != Some(event.agent_id.as_str())
                 {
                     return Err(format!(
                         "task {} can only be failed by its active assignee",
@@ -165,6 +178,9 @@ pub fn replay_events(
                 if !event.evidence_refs.is_empty() {
                     return Err("failure events cannot include completion evidence".into());
                 }
+                let state = tasks
+                    .get_mut(&event.task_id)
+                    .expect("task progress initialized");
                 state.status = "failed".into();
                 state.note = Some(note.to_string());
             }
