@@ -18,6 +18,7 @@ pub fn run(podman: &Path, runsc: &Path, seccomp: &Path) -> Report {
     checks.push(Check { name: "User namespace mapping", passed: mapped, detail: if mapped { "non-initial user namespace mapping found".into() } else { "rootless user namespace mapping not confirmed".into() } });
     let userns = fs::read_to_string("/proc/sys/user/max_user_namespaces").ok().and_then(|v| v.trim().parse::<u64>().ok()).is_some_and(|v| v > 0);
     checks.push(Check { name: "User namespace availability", passed: userns, detail: format!("max_user_namespaces > 0: {userns}") });
+    check_subordinate_ids(&mut checks);
     let controllers = fs::read_to_string("/sys/fs/cgroup/cgroup.controllers").unwrap_or_default();
     let cgroups = ["cpu","memory","pids"].iter().all(|required| controllers.split_whitespace().any(|v| v == *required));
     checks.push(Check { name: "cgroup v2 controllers", passed: cgroups, detail: format!("available: {}", controllers.trim()) });
@@ -43,7 +44,36 @@ pub fn run(podman: &Path, runsc: &Path, seccomp: &Path) -> Report {
     Report { checks }
 }
 
-fn executable(checks: &mut Vec<Check>, name: &'static str, path: &Path) {
+fn check_subordinate_ids(checks: &mut Vec<Check>) {
+    let uid = fs::read_to_string("/proc/self/status").ok().and_then(|status| {
+        status.lines().find(|line| line.starts_with("Uid:"))
+            .and_then(|line| line.split_whitespace().nth(1)?.parse::<u32>().ok())
+    });
+    let username = uid.and_then(|uid| fs::read_to_string("/etc/passwd").ok().and_then(|passwd| {
+        passwd.lines().find_map(|line| {
+            let fields: Vec<_> = line.split(':').collect();
+            (fields.len() >= 3 && fields[2].parse::<u32>().ok() == Some(uid)).then(|| fields[0].to_owned())
+        })
+    }));
+    let valid = username.as_deref().is_some_and(|name| {
+        has_subordinate_range("/etc/subuid", name) && has_subordinate_range("/etc/subgid", name)
+    });
+    checks.push(Check {
+        name: "Subordinate UID/GID ranges",
+        passed: valid,
+        detail: if valid { format!("65536+ subordinate IDs found for {}", username.unwrap()) }
+            else { "cannot confirm 65536+ subordinate UID and GID ranges for current user".into() },
+    });
+}
+fn has_subordinate_range(path: &str, username: &str) -> bool {
+    fs::read_to_string(path).ok().is_some_and(|content| content.lines().any(|line| {
+        let fields: Vec<_> = line.split(':').collect();
+        fields.len() == 3 && fields[0] == username
+            && fields[1].parse::<u64>().is_ok()
+            && fields[2].parse::<u64>().is_ok_and(|length| length >= 65536)
+    }))
+}
+\nfn executable(checks: &mut Vec<Check>, name: &'static str, path: &Path) {
     let passed = fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0);
     checks.push(Check { name, passed, detail: if passed { format!("{} exists and is executable", path.display()) } else { format!("{} is missing or not executable", path.display()) } });
 }
