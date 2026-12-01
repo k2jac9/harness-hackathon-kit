@@ -187,7 +187,7 @@ mod tests {
             "--read-only",
             "--read-only-tmpfs=false",
             "--user=65534:65534",
-            "--userns=auto",
+            "--userns=auto:size=65536",
             "--cap-drop=ALL",
             "--security-opt=no-new-privileges",
             "--security-opt=seccomp=/etc/harness/seccomp.json",
