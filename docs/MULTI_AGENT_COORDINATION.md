@@ -185,3 +185,22 @@ The `output_capture` module provides concurrent stdout/stderr readers that share
 ### Supervised Podman process primitive
 
 The `process_supervisor` module starts the prepared Podman command directly (no shell), injects only the declared environment entries, captures stdout and stderr on separate reader threads, and applies one shared retained-output budget. It monitors the wall-time deadline and uses the plan's explicit container name with `podman kill` when a live workload exceeds a limit. A failed termination request is surfaced as an error; it is never reported as a confirmed stop. The supervisor is currently a library primitive covered by CI tests, not a public execution command or a production `ExecutionBackend`. It does not yet discover the actual container cgroup, collect authoritative measurements, or run host preflight. The production capability gate therefore remains closed.
+
+
+### Linux host preflight and container cgroup discovery
+
+Run the non-executing host checks before attempting to enable a worker:
+
+```bash
+cargo run -- runner preflight /usr/bin/podman /usr/bin/runsc /etc/harness-arena/seccomp.json
+```
+
+The report checks executable paths, seccomp JSON readability, rootless user-namespace mapping, user-namespace availability, subordinate UID/GID ranges, cgroup v2 CPU/memory/PID controllers, and Podman's reported rootless and cgroup-v2 configuration. A failed check exits non-zero. This is a host readiness report, not a security certification; it does not launch a test workload or prove that Podman actually applies every requested OCI setting.
+
+For an already-running container, resolve its cgroup directory through Podman inspect plus the host's procfs/mountinfo, then read kernel-maintained counters:
+
+```bash
+cargo run -- runner cgroup-container /usr/bin/podman <container-name>
+```
+
+The resolver accepts only a simple container name, requires a unified cgroup v2 entry, resolves paths beneath a cgroup2 mount, and requires the cgroup metrics files. The snapshot is a point-in-time read; it is not yet sampled continuously by the process supervisor or attached to an execution result.
