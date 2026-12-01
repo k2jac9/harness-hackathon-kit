@@ -358,6 +358,7 @@ fn run() -> Result<(), String> {
                 "memory_current_bytes": snapshot.memory_current_bytes,
                 "memory_peak_bytes": snapshot.memory_peak_bytes,
                 "process_count_current": snapshot.process_count_current,
+                "process_count_peak": snapshot.process_count_peak,
                 "cpu_usage_usec": snapshot.cpu_usage_usec,
                 "oom_events": snapshot.oom_events,
                 "oom_kill_events": snapshot.oom_kill_events,
