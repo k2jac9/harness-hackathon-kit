@@ -22,7 +22,7 @@ cargo run -- workflow validate examples/workflows/feature-delivery.json
 cargo run -- workflow ready examples/workflows/feature-delivery.json
 ```
 
-The `ready` command currently reports the initial frontier only. It does not mutate workflow state, dispatch agents, execute tools, or mark tasks complete. A future stateful coordinator must persist task transitions and require evidence for completion.
+The workflow manifest carries an explicit `completed_tasks` list. Update that list only after the relevant role has produced its required evidence; `ready` then returns tasks whose dependencies are complete. The validator rejects unknown or duplicate completions and completed tasks whose dependencies are not complete. This is a file-backed coordination primitive, not yet a durable event store: it does not dispatch agents, execute tools, or independently verify completion evidence.
 
 ## Coordination safety rules
 
