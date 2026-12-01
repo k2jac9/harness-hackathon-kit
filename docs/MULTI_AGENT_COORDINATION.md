@@ -155,7 +155,7 @@ The plan includes digest-pinned local images, gVisor OCI runtime selection, gVis
 
 ### Verified artifact staging
 
-Artifact-bearing specs must use `runner stage-plan`, not `runner plan`. The staging layer accepts only normalized `artifact://` paths beneath an administrator-controlled source root. It rejects traversal, encoded path syntax, symlinks, non-regular files, and digest mismatches. Verified bytes are copied beneath a private per-execution staging directory, re-hashed after copying, and made read-only before the launch plan receives a bind mount. The planner checks that each mount remains beneath the supplied staging root and emits read-only, private bind mounts.
+Artifact-bearing specs must use `runner stage-plan`, not `runner plan`. The staging layer accepts only normalized `artifact://` paths beneath an administrator-controlled source root. It rejects traversal, encoded path syntax, symlinks, non-regular files, digest mismatches, files larger than 512 MiB, and input sets larger than 1 GiB. Verified bytes are copied beneath a private per-execution staging directory, re-hashed after copying, and made read-only before the launch plan receives a bind mount. The planner checks that each mount remains beneath the supplied staging root and emits read-only, private bind mounts.
 
 Example:
 
@@ -174,4 +174,4 @@ This command stages files and prints a launch plan; it does not start Podman or 
 
 ### cgroup v2 measurement foundation
 
-The `cgroup_v2` module reads kernel-maintained `memory.current`, `memory.peak`, `pids.current`, `cpu.stat`, `memory.events`, and `pids.events` counters. It rejects missing or malformed files rather than reporting fabricated zeroes. The reader is currently a tested parsing foundation only: the Podman process is not yet wired to discover and sample its container cgroup, so these values are not yet included in execution results. In particular, `pids.current` is a point-in-time count, not a historical peak.
+The `cgroup_v2` module reads kernel-maintained `memory.current`, `memory.peak`, `pids.current`, `cpu.stat`, `memory.events`, and `pids.events` counters. It rejects missing or malformed files rather than reporting fabricated zeroes. Read a cgroup directory with `cargo run -- runner cgroup-snapshot <container-cgroup-directory>`. This returns one kernel-backed snapshot; the Podman process is not yet wired to discover and sample its container cgroup automatically, so these values are not yet included in execution results. In particular, `pids.current` is a point-in-time count, not a historical peak.
