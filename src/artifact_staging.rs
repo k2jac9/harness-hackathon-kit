@@ -15,6 +15,9 @@ pub struct StagedInput {
     pub sha256: String,
 }
 
+const MAX_ARTIFACT_BYTES: u64 = 512 * 1024 * 1024;
+const MAX_TOTAL_STAGED_BYTES: u64 = 1024 * 1024 * 1024;
+
 /// Resolve artifact:// references only beneath a trusted source root, verify their
 /// digest, and copy them into a private staging directory before any container mount.
 pub fn stage_inputs(
@@ -60,9 +63,20 @@ pub fn stage_inputs(
         .map_err(|e| RunnerError::Backend(format!("cannot secure staging directory: {e}")))?;
 
     let mut staged = Vec::with_capacity(spec.inputs.len());
+    let mut total_staged_bytes = 0u64;
     for input in &spec.inputs {
         let relative = artifact_relative_path(&input.artifact_uri)?;
         let source = checked_source(&source_root, &relative)?;
+        let source_size = fs::metadata(&source)
+            .map_err(|e| RunnerError::Backend(format!("cannot inspect artifact size: {e}")))?.len();
+        if source_size > MAX_ARTIFACT_BYTES {
+            return Err(RunnerError::InvalidSpec("artifact exceeds the 512 MiB per-file staging limit".into()));
+        }
+        total_staged_bytes = total_staged_bytes.checked_add(source_size)
+            .ok_or_else(|| RunnerError::InvalidSpec("total artifact size overflow".into()))?;
+        if total_staged_bytes > MAX_TOTAL_STAGED_BYTES {
+            return Err(RunnerError::InvalidSpec("inputs exceed the 1 GiB total staging limit".into()));
+        }
         let actual = digest_file(&source)?;
         if actual != input.sha256 {
             return Err(RunnerError::InvalidSpec(format!(
@@ -93,8 +107,12 @@ pub fn stage_inputs(
                 .create_new(true)
                 .open(&destination)
                 .map_err(|e| RunnerError::Backend(format!("cannot create staged artifact: {e}")))?;
-            std::io::copy(&mut source_file, &mut destination_file)
+            let copied = std::io::copy(&mut source_file.take(MAX_ARTIFACT_BYTES + 1), &mut destination_file)
                 .map_err(|e| RunnerError::Backend(format!("cannot stage artifact: {e}")))?;
+            if copied > MAX_ARTIFACT_BYTES {
+                let _ = fs::remove_file(&destination);
+                return Err(RunnerError::InvalidSpec("artifact grew beyond the 512 MiB staging limit".into()));
+            }
             destination_file
                 .flush()
                 .map_err(|e| RunnerError::Backend(format!("cannot flush staged artifact: {e}")))?;
@@ -104,24 +122,25 @@ pub fn stage_inputs(
                     "staged artifact changed during copy".into(),
                 ));
             }
-            #[cfg(unix)]
-            fs::set_permissions(&destination, fs::Permissions::from_mode(0o400)).map_err(|e| {
-                RunnerError::Backend(format!(
-                    "cannot make staged artifact private and read-only: {e}"
-                ))
+        }
+
+        #[cfg(unix)]
+        fs::set_permissions(&destination, fs::Permissions::from_mode(0o400)).map_err(|e| {
+            RunnerError::Backend(format!(
+                "cannot make staged artifact private and read-only: {e}"
+            ))
+        })?;
+        #[cfg(not(unix))]
+        {
+            let mut permissions = fs::metadata(&destination)
+                .map_err(|e| {
+                    RunnerError::Backend(format!("cannot inspect staged artifact: {e}"))
+                })?
+                .permissions();
+            permissions.set_readonly(true);
+            fs::set_permissions(&destination, permissions).map_err(|e| {
+                RunnerError::Backend(format!("cannot make staged artifact read-only: {e}"))
             })?;
-            #[cfg(not(unix))]
-            {
-                let mut permissions = fs::metadata(&destination)
-                    .map_err(|e| {
-                        RunnerError::Backend(format!("cannot inspect staged artifact: {e}"))
-                    })?
-                    .permissions();
-                permissions.set_readonly(true);
-                fs::set_permissions(&destination, permissions).map_err(|e| {
-                    RunnerError::Backend(format!("cannot make staged artifact read-only: {e}"))
-                })?;
-            }
         }
 
         staged.push(StagedInput {
