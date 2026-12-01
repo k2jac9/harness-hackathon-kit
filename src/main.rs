@@ -2,6 +2,7 @@ mod coordination;
 mod event_log;
 mod sqlite_store;
 mod worker_protocol;
+mod worker_adapter;
 
 use serde::{Deserialize, Serialize};
 use std::{
@@ -315,6 +316,15 @@ fn run() -> Result<(), String> {
                 serde_json::to_string_pretty(&progress).map_err(|error| error.to_string())?
             );
         }
+        Some("adapter") if args.len() == 4 && args[2] == "mock" => {
+            let request: worker_protocol::WorkerRequest = read_json(&args[3])?;
+            let response = worker_adapter::execute_validated(&worker_adapter::MockAdapter, &request)
+                .map_err(|error| error.to_string())?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&response).map_err(|error| error.to_string())?
+            );
+        }
         Some("protocol") if args.len() == 4 && args[2] == "validate-request" => {
             let request: worker_protocol::WorkerRequest = read_json(&args[3])?;
             request.validate()?;
@@ -338,7 +348,7 @@ fn run() -> Result<(), String> {
         }
         _ => {
             return Err(
-                "usage: harness-arena validate <challenge.json> | score <challenge.json> <result.json> | workflow validate <workflow.json> | workflow ready <workflow.json> [events.jsonl] | workflow replay <workflow.json> <events.jsonl> | workflow claim <workflow.json> <events.jsonl> <task_id> <agent_id> | workflow complete <workflow.json> <events.jsonl> <task_id> <agent_id> <evidence_ref...> | workflow fail <workflow.json> <events.jsonl> <task_id> <agent_id> <reason> | workflow db-ready <workflow.json> <db.sqlite> | db-replay <workflow.json> <db.sqlite> | db-claim <workflow.json> <db.sqlite> <task_id> <agent_id> | db-heartbeat <workflow.json> <db.sqlite> <task_id> <agent_id> | db-complete <workflow.json> <db.sqlite> <task_id> <agent_id> <evidence_ref...> | db-fail <workflow.json> <db.sqlite> <task_id> <agent_id> <reason> | protocol validate-request <request.json> | protocol validate-response <request.json> <response.json>"
+                "usage: harness-arena validate <challenge.json> | score <challenge.json> <result.json> | workflow validate <workflow.json> | workflow ready <workflow.json> [events.jsonl] | workflow replay <workflow.json> <events.jsonl> | workflow claim <workflow.json> <events.jsonl> <task_id> <agent_id> | workflow complete <workflow.json> <events.jsonl> <task_id> <agent_id> <evidence_ref...> | workflow fail <workflow.json> <events.jsonl> <task_id> <agent_id> <reason> | workflow db-ready <workflow.json> <db.sqlite> | db-replay <workflow.json> <db.sqlite> | db-claim <workflow.json> <db.sqlite> <task_id> <agent_id> | db-heartbeat <workflow.json> <db.sqlite> <task_id> <agent_id> | db-complete <workflow.json> <db.sqlite> <task_id> <agent_id> <evidence_ref...> | db-fail <workflow.json> <db.sqlite> <task_id> <agent_id> <reason> | adapter mock <request.json> | protocol validate-request <request.json> | protocol validate-response <request.json> <response.json>"
                     .into(),
             );
         }
