@@ -179,6 +179,9 @@ impl WorkerResponse {
         if self.finished_at_unix_ms > request.deadline_unix_ms {
             return Err("response finished after the request deadline".into());
         }
+        if self.finished_at_unix_ms - self.started_at_unix_ms > request.resources.wall_time_ms {
+            return Err("response exceeded wall_time_ms".into());
+        }
         let mut output_bytes = 0_u64;
         for artifact in &self.output_artifacts {
             artifact.validate()?;
@@ -194,6 +197,9 @@ impl WorkerResponse {
                 return Err("evidence description must be non-empty".into());
             }
             evidence.artifact.validate()?;
+            if evidence.artifact.size_bytes > request.resources.max_output_bytes {
+                return Err("evidence artifact exceeds max_output_bytes".into());
+            }
         }
         match &self.status {
             WorkerStatus::Succeeded => {
@@ -310,6 +316,14 @@ mod tests {
         response.output_artifacts.clear();
         response.evidence.clear();
         assert!(response.validate(&request).unwrap_err().contains("must include"));
+    }
+
+    #[test]
+    fn rejects_execution_longer_than_wall_time_limit() {
+        let request = request();
+        let mut response = response();
+        response.finished_at_unix_ms = response.started_at_unix_ms + request.resources.wall_time_ms + 1;
+        assert!(response.validate(&request).unwrap_err().contains("wall_time_ms"));
     }
 
     #[test]
