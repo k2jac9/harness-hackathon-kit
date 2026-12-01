@@ -2,12 +2,14 @@ use crate::{
     coordination::Workflow,
     event_log::{self, EventKind, WorkflowEvent, WorkflowProgress},
 };
-use rusqlite::{params, Connection, Transaction, TransactionBehavior};
+use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 use std::{
     fs,
     path::{Path, PathBuf},
-    time::Duration,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
+
+const DEFAULT_LEASE_MS: i64 = 300_000;
 
 pub struct WorkflowStore {
     path: PathBuf,
@@ -34,7 +36,14 @@ impl WorkflowStore {
                     PRIMARY KEY (workflow_id, sequence)
                 );
                 CREATE INDEX IF NOT EXISTS workflow_events_by_workflow
-                    ON workflow_events(workflow_id, sequence);",
+                    ON workflow_events(workflow_id, sequence);
+                CREATE TABLE IF NOT EXISTS task_leases (
+                    workflow_id TEXT NOT NULL,
+                    task_id TEXT NOT NULL,
+                    agent_id TEXT NOT NULL,
+                    expires_at_ms INTEGER NOT NULL,
+                    PRIMARY KEY (workflow_id, task_id)
+                );",
             )
             .map_err(|error| format!("initialize workflow store: {error}"))?;
         Ok(store)
@@ -76,6 +85,88 @@ impl WorkflowStore {
         .collect()
     }
 
+    fn now_ms() -> Result<i64, String> {
+        let elapsed = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|error| format!("system clock precedes Unix epoch: {error}"))?;
+        i64::try_from(elapsed.as_millis()).map_err(|_| "system clock overflow".to_string())
+    }
+
+    fn insert_event(
+        transaction: &Transaction<'_>,
+        event: &WorkflowEvent,
+    ) -> Result<(), String> {
+        let event_json =
+            serde_json::to_string(event).map_err(|error| format!("encode event: {error}"))?;
+        let sequence = i64::try_from(event.sequence)
+            .map_err(|_| "workflow event sequence exceeds SQLite integer range".to_string())?;
+        transaction
+            .execute(
+                "INSERT INTO workflow_events (workflow_id, sequence, event_json)
+                 VALUES (?1, ?2, ?3)",
+                params![event.workflow_id, sequence, event_json],
+            )
+            .map_err(|error| format!("append workflow event: {error}"))?;
+        Ok(())
+    }
+
+    fn reconcile_expired_leases(
+        transaction: &Transaction<'_>,
+        workflow: &Workflow,
+    ) -> Result<(), String> {
+        let now = Self::now_ms()?;
+        let expired = {
+            let mut statement = transaction
+                .prepare(
+                    "SELECT task_id, agent_id FROM task_leases
+                     WHERE workflow_id = ?1 AND expires_at_ms <= ?2",
+                )
+                .map_err(|error| format!("prepare expired lease query: {error}"))?;
+            let rows = statement
+                .query_map(params![workflow.id, now], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                })
+                .map_err(|error| format!("query expired leases: {error}"))?;
+            rows.collect::<Result<Vec<_>, _>>()
+                .map_err(|error| format!("read expired leases: {error}"))?
+        };
+
+        let mut events = Self::load_events(transaction, &workflow.id)?;
+        let mut progress = event_log::replay_events(workflow, &events)?;
+        for (task_id, agent_id) in expired {
+            let active = progress.tasks.get(&task_id).is_some_and(|state| {
+                state.status == "claimed" && state.agent_id.as_deref() == Some(agent_id.as_str())
+            });
+            if active {
+                let sequence = u64::try_from(events.len())
+                    .ok()
+                    .and_then(|count| count.checked_add(1))
+                    .ok_or_else(|| "workflow event sequence overflow".to_string())?;
+                let event = WorkflowEvent {
+                    sequence,
+                    workflow_id: workflow.id.clone(),
+                    task_id: task_id.clone(),
+                    agent_id,
+                    kind: EventKind::Failed,
+                    evidence_refs: Vec::new(),
+                    note: Some("lease expired before task completion".into()),
+                };
+                let mut candidate = events.clone();
+                candidate.push(event.clone());
+                progress = event_log::replay_events(workflow, &candidate)?;
+                Self::insert_event(transaction, &event)?;
+                events.push(event);
+            }
+            transaction
+                .execute(
+                    "DELETE FROM task_leases WHERE workflow_id = ?1 AND task_id = ?2",
+                    params![workflow.id, task_id],
+                )
+                .map_err(|error| format!("remove expired task lease: {error}"))?;
+        }
+        Ok(())
+    }
+
     fn append(
         &self,
         workflow: &Workflow,
@@ -89,14 +180,48 @@ impl WorkflowStore {
         let transaction = connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|error| format!("begin workflow transaction: {error}"))?;
+        Self::reconcile_expired_leases(&transaction, workflow)?;
 
         let existing = Self::load_events(&transaction, &workflow.id)?;
-        event_log::replay_events(workflow, &existing)?;
+        let current = event_log::replay_events(workflow, &existing)?;
+        match kind {
+            EventKind::Claimed => {
+                let lease: Option<(String, i64)> = transaction
+                    .query_row(
+                        "SELECT agent_id, expires_at_ms FROM task_leases
+                         WHERE workflow_id = ?1 AND task_id = ?2",
+                        params![workflow.id, task_id],
+                        |row| Ok((row.get(0)?, row.get(1)?)),
+                    )
+                    .optional()
+                    .map_err(|error| format!("read existing task lease: {error}"))?;
+                if lease.is_some() {
+                    return Err(format!("task {task_id} already has an active lease"));
+                }
+            }
+            EventKind::Completed | EventKind::Failed => {
+                let lease: Option<(String, i64)> = transaction
+                    .query_row(
+                        "SELECT agent_id, expires_at_ms FROM task_leases
+                         WHERE workflow_id = ?1 AND task_id = ?2",
+                        params![workflow.id, task_id],
+                        |row| Ok((row.get(0)?, row.get(1)?)),
+                    )
+                    .optional()
+                    .map_err(|error| format!("read active task lease: {error}"))?;
+                let now = Self::now_ms()?;
+                if !lease.is_some_and(|(owner, expiry)| owner == agent_id && expiry > now) {
+                    return Err(format!(
+                        "agent {agent_id} has no unexpired lease for task {task_id}"
+                    ));
+                }
+            }
+        }
+
         let sequence = u64::try_from(existing.len())
             .ok()
             .and_then(|count| count.checked_add(1))
             .ok_or_else(|| "workflow event sequence overflow".to_string())?;
-
         let event = WorkflowEvent {
             sequence,
             workflow_id: workflow.id.clone(),
@@ -109,23 +234,65 @@ impl WorkflowStore {
         let mut candidate = existing;
         candidate.push(event.clone());
         let progress = event_log::replay_events(workflow, &candidate)?;
-        let event_json =
-            serde_json::to_string(&event).map_err(|error| format!("encode event: {error}"))?;
-        let sequence = i64::try_from(sequence)
-            .map_err(|_| "workflow event sequence exceeds SQLite integer range".to_string())?;
+        Self::insert_event(&transaction, &event)?;
 
-        transaction
-            .execute(
-                "INSERT INTO workflow_events (workflow_id, sequence, event_json)
-                 VALUES (?1, ?2, ?3)",
-                params![workflow.id, sequence, event_json],
-            )
-            .map_err(|error| format!("append workflow event: {error}"))?;
+        match kind {
+            EventKind::Claimed => {
+                let expires_at = Self::now_ms()?
+                    .checked_add(DEFAULT_LEASE_MS)
+                    .ok_or_else(|| "task lease expiry overflow".to_string())?;
+                transaction
+                    .execute(
+                        "INSERT INTO task_leases (workflow_id, task_id, agent_id, expires_at_ms)
+                         VALUES (?1, ?2, ?3, ?4)",
+                        params![workflow.id, task_id, agent_id, expires_at],
+                    )
+                    .map_err(|error| format!("create task lease: {error}"))?;
+            }
+            EventKind::Completed | EventKind::Failed => {
+                transaction
+                    .execute(
+                        "DELETE FROM task_leases WHERE workflow_id = ?1 AND task_id = ?2",
+                        params![workflow.id, task_id],
+                    )
+                    .map_err(|error| format!("release task lease: {error}"))?;
+            }
+        }
+
+        let _ = current;
         transaction
             .commit()
             .map_err(|error| format!("commit workflow event: {error}"))?;
-
         Ok(progress)
+    }
+
+    pub fn heartbeat(&self, workflow: &Workflow, task_id: &str, agent_id: &str) -> Result<i64, String> {
+        let mut connection = self.connect()?;
+        let transaction = connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|error| format!("begin heartbeat transaction: {error}"))?;
+        Self::reconcile_expired_leases(&transaction, workflow)?;
+        let now = Self::now_ms()?;
+        let expires_at = now
+            .checked_add(DEFAULT_LEASE_MS)
+            .ok_or_else(|| "task lease expiry overflow".to_string())?;
+        let updated = transaction
+            .execute(
+                "UPDATE task_leases SET expires_at_ms = ?1
+                 WHERE workflow_id = ?2 AND task_id = ?3
+                   AND agent_id = ?4 AND expires_at_ms > ?5",
+                params![expires_at, workflow.id, task_id, agent_id, now],
+            )
+            .map_err(|error| format!("extend task lease: {error}"))?;
+        if updated != 1 {
+            return Err(format!(
+                "agent {agent_id} has no unexpired lease for task {task_id}"
+            ));
+        }
+        transaction
+            .commit()
+            .map_err(|error| format!("commit heartbeat: {error}"))?;
+        Ok(expires_at)
     }
 
     pub fn claim(
@@ -181,8 +348,9 @@ impl WorkflowStore {
     pub fn replay(&self, workflow: &Workflow) -> Result<WorkflowProgress, String> {
         let mut connection = self.connect()?;
         let transaction = connection
-            .transaction_with_behavior(TransactionBehavior::Deferred)
+            .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|error| format!("begin workflow read: {error}"))?;
+        Self::reconcile_expired_leases(&transaction, workflow)?;
         let events = Self::load_events(&transaction, &workflow.id)?;
         let progress = event_log::replay_events(workflow, &events)?;
         transaction
@@ -194,8 +362,9 @@ impl WorkflowStore {
     pub fn ready_tasks(&self, workflow: &Workflow) -> Result<Vec<String>, String> {
         let mut connection = self.connect()?;
         let transaction = connection
-            .transaction_with_behavior(TransactionBehavior::Deferred)
+            .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|error| format!("begin workflow read: {error}"))?;
+        Self::reconcile_expired_leases(&transaction, workflow)?;
         let events = Self::load_events(&transaction, &workflow.id)?;
         let ready = event_log::ready_tasks(workflow, &events)?;
         transaction
