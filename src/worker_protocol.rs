@@ -179,8 +179,15 @@ impl WorkerResponse {
         if self.finished_at_unix_ms > request.deadline_unix_ms {
             return Err("response finished after the request deadline".into());
         }
+        let mut output_bytes = 0_u64;
         for artifact in &self.output_artifacts {
             artifact.validate()?;
+            output_bytes = output_bytes
+                .checked_add(artifact.size_bytes)
+                .ok_or_else(|| "total output artifact size overflowed".to_string())?;
+        }
+        if output_bytes > request.resources.max_output_bytes {
+            return Err("response output artifacts exceed max_output_bytes".into());
         }
         for evidence in &self.evidence {
             if evidence.description.trim().is_empty() {
@@ -303,6 +310,14 @@ mod tests {
         response.output_artifacts.clear();
         response.evidence.clear();
         assert!(response.validate(&request).unwrap_err().contains("must include"));
+    }
+
+    #[test]
+    fn rejects_output_larger_than_request_limit() {
+        let request = request();
+        let mut response = response();
+        response.output_artifacts[0].size_bytes = request.resources.max_output_bytes + 1;
+        assert!(response.validate(&request).unwrap_err().contains("max_output_bytes"));
     }
 
     #[test]
