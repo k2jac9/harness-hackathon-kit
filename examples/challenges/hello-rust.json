@@ -1,0 +1,12 @@
+{
+  "id": "hello-rust-v1",
+  "title": "Reliable Greeting",
+  "description": "Implement a greeting formatter. Trim surrounding whitespace and reject empty names.",
+  "time_limit_seconds": 900,
+  "checks": [
+    { "id": "normal-name", "category": "correctness", "weight": 3, "visibility": "public" },
+    { "id": "trim-whitespace", "category": "correctness", "weight": 2, "visibility": "public" },
+    { "id": "empty-input", "category": "quality", "weight": 2, "visibility": "hidden" },
+    { "id": "unicode-name", "category": "quality", "weight": 1, "visibility": "hidden" }
+  ]
+}
