@@ -84,7 +84,7 @@ mod tests {
     }
     #[test]
     fn rejects_unknown_result_checks() {
-        let r = RunResult { agent: "agent".into(), duration_ms: 1, cost_usd: 0.0, checks: vec![CheckResult { id: "unknown".into(), passed: true, details: String::new() }], security_findings: vec![] };
+        let r = RunResult { agent: "agent".into(), duration_ms: 1, cost_usd: 0.0, checks: vec![CheckResult { id: "unknown".into(), passed: true }], security_findings: vec![] };
         assert!(score(&fixture(), &r).unwrap_err().contains("unknown check"));
     }
     #[test]
