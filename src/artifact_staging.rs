@@ -5,6 +5,8 @@ use std::{
     io::{Read, Write},
     path::{Component, Path, PathBuf},
 };
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StagedInput {
@@ -43,10 +45,8 @@ pub fn stage_inputs(
     if !execution_dir.starts_with(&staging_root) {
         return Err(RunnerError::InvalidSpec("staging directory escaped the trusted staging root".into()));
     }
-    let mut dir_permissions = fs::metadata(&execution_dir)
-        .map_err(|e| RunnerError::Backend(format!("cannot inspect staging directory: {e}")))?.permissions();
-    dir_permissions.set_readonly(false);
-    fs::set_permissions(&execution_dir, dir_permissions)
+    #[cfg(unix)]
+    fs::set_permissions(&execution_dir, fs::Permissions::from_mode(0o700))
         .map_err(|e| RunnerError::Backend(format!("cannot secure staging directory: {e}")))?;
 
     let mut staged = Vec::with_capacity(spec.inputs.len());
@@ -81,12 +81,17 @@ pub fn stage_inputs(
                 let _ = fs::remove_file(&destination);
                 return Err(RunnerError::Backend("staged artifact changed during copy".into()));
             }
-            let mut permissions = fs::metadata(&destination)
-                .map_err(|e| RunnerError::Backend(format!("cannot inspect staged artifact: {e}")))?
-                .permissions();
-            permissions.set_readonly(true);
-            fs::set_permissions(&destination, permissions)
-                .map_err(|e| RunnerError::Backend(format!("cannot make staged artifact read-only: {e}")))?;
+            #[cfg(unix)]
+            fs::set_permissions(&destination, fs::Permissions::from_mode(0o400))
+                .map_err(|e| RunnerError::Backend(format!("cannot make staged artifact private and read-only: {e}")))?;
+            #[cfg(not(unix))]
+            {
+                let mut permissions = fs::metadata(&destination)
+                    .map_err(|e| RunnerError::Backend(format!("cannot inspect staged artifact: {e}")))?.permissions();
+                permissions.set_readonly(true);
+                fs::set_permissions(&destination, permissions)
+                    .map_err(|e| RunnerError::Backend(format!("cannot make staged artifact read-only: {e}")))?;
+            }
         }
 
         staged.push(StagedInput {
