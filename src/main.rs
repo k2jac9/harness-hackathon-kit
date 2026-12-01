@@ -4,6 +4,7 @@ mod sqlite_store;
 mod worker_protocol;
 mod worker_adapter;
 mod execution_runner;
+mod podman_runsc;
 
 use serde::{Deserialize, Serialize};
 use std::{
@@ -322,6 +323,20 @@ fn run() -> Result<(), String> {
             execution_runner::validate_spec(&spec).map_err(|error| error.to_string())?;
             println!("Execution spec {} is valid; no workload was executed.", spec.execution_id);
         }
+        Some("runner") if args.len() == 7 && args[2] == "plan" => {
+            let spec: execution_runner::ExecutionSpec = read_json(&args[3])?;
+            let plan = podman_runsc::build_plan(&spec, &args[4], &args[5], &args[6])
+                .map_err(|error| error.to_string())?;
+            let output = serde_json::json!({
+                "backend": "rootless-podman+gvisor-runsc",
+                "executable": plan.executable,
+                "args": plan.redacted_args(),
+                "environment_keys": plan.environment.iter().map(|(key, _)| key).collect::<Vec<_>>(),
+                "execution_performed": false,
+                "note": "Review this launch plan; this command does not execute a workload or attest host isolation."
+            });
+            println!("{}", serde_json::to_string_pretty(&output).map_err(|error| error.to_string())?);
+        }
         Some("adapter") if args.len() == 4 && args[2] == "mock" => {
             let request: worker_protocol::WorkerRequest = read_json(&args[3])?;
             let response = worker_adapter::execute_validated(&worker_adapter::MockAdapter, &request)
@@ -354,7 +369,7 @@ fn run() -> Result<(), String> {
         }
         _ => {
             return Err(
-                "usage: harness-arena validate <challenge.json> | score <challenge.json> <result.json> | workflow validate <workflow.json> | workflow ready <workflow.json> [events.jsonl] | workflow replay <workflow.json> <events.jsonl> | workflow claim <workflow.json> <events.jsonl> <task_id> <agent_id> | workflow complete <workflow.json> <events.jsonl> <task_id> <agent_id> <evidence_ref...> | workflow fail <workflow.json> <events.jsonl> <task_id> <agent_id> <reason> | workflow db-ready <workflow.json> <db.sqlite> | db-replay <workflow.json> <db.sqlite> | db-claim <workflow.json> <db.sqlite> <task_id> <agent_id> | db-heartbeat <workflow.json> <db.sqlite> <task_id> <agent_id> | db-complete <workflow.json> <db.sqlite> <task_id> <agent_id> <evidence_ref...> | db-fail <workflow.json> <db.sqlite> <task_id> <agent_id> <reason> | adapter mock <request.json> | runner validate <execution-spec.json> | protocol validate-request <request.json> | protocol validate-response <request.json> <response.json>"
+                "usage: harness-arena validate <challenge.json> | score <challenge.json> <result.json> | workflow validate <workflow.json> | workflow ready <workflow.json> [events.jsonl] | workflow replay <workflow.json> <events.jsonl> | workflow claim <workflow.json> <events.jsonl> <task_id> <agent_id> | workflow complete <workflow.json> <events.jsonl> <task_id> <agent_id> <evidence_ref...> | workflow fail <workflow.json> <events.jsonl> <task_id> <agent_id> <reason> | workflow db-ready <workflow.json> <db.sqlite> | db-replay <workflow.json> <db.sqlite> | db-claim <workflow.json> <db.sqlite> <task_id> <agent_id> | db-heartbeat <workflow.json> <db.sqlite> <task_id> <agent_id> | db-complete <workflow.json> <db.sqlite> <task_id> <agent_id> <evidence_ref...> | db-fail <workflow.json> <db.sqlite> <task_id> <agent_id> <reason> | adapter mock <request.json> | runner validate <execution-spec.json> | runner plan <execution-spec.json> <podman-absolute-path> <runsc-absolute-path> <seccomp-absolute-path> | protocol validate-request <request.json> | protocol validate-response <request.json> <response.json>"
                     .into(),
             );
         }
