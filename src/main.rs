@@ -19,7 +19,7 @@ fn read_json<T: for<'de> Deserialize<'de>>(path: &str) -> Result<T, String> {
     serde_json::from_str(&data).map_err(|e| format!("{path}: invalid JSON: {e}"))
 }
 fn validate(c: &Challenge) -> Result<(), String> {
-    if c.id.trim().is_empty() || c.title.trim().is_empty() { return Err("challenge id and title must be non-empty".into()); }
+    if c.id.trim().is_empty() || c.title.trim().is_empty() || c.description.trim().is_empty() { return Err("challenge id, title, and description must be non-empty".into()); }
     if c.time_limit_seconds == 0 || c.checks.is_empty() { return Err("time limit and check list must be non-empty".into()); }
     let mut ids = HashSet::new();
     for x in &c.checks {
@@ -78,7 +78,7 @@ mod tests {
     #[test]
     fn computes_weighted_score() {
         let r = RunResult { agent: "agent".into(), duration_ms: 10_000, cost_usd: 0.02,
-            checks: vec![CheckResult { id: "unit".into(), passed: true, details: String::new() }, CheckResult { id: "edge".into(), passed: false, details: String::new() }], security_findings: vec![] };
+            checks: vec![CheckResult { id: "unit".into(), passed: true,  }, CheckResult { id: "edge".into(), passed: false, details: String::new() }], security_findings: vec![] };
         let card = score(&fixture(), &r).unwrap();
         assert_eq!(card.correctness, 66.67); assert_eq!(card.score, 81.17); assert_eq!(card.passed_checks, 1);
     }
