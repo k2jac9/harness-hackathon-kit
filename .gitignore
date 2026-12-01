@@ -1,0 +1,14 @@
+/target/
+/.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.log
+/logs/
+/artifacts/
+/.agent-sessions/
+.DS_Store
+Thumbs.db
