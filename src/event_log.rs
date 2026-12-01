@@ -148,7 +148,10 @@ pub fn replay_events(
                     ));
                 }
                 if event.evidence_refs.is_empty()
-                    || event.evidence_refs.iter().any(|item| item.trim().is_empty())
+                    || event
+                        .evidence_refs
+                        .iter()
+                        .any(|item| item.trim().is_empty())
                     || event.note.is_some()
                 {
                     return Err(
@@ -205,17 +208,25 @@ pub fn read_events(path: &Path) -> Result<Vec<WorkflowEvent>, String> {
     if !path.exists() {
         return Ok(Vec::new());
     }
-    let contents = fs::read_to_string(path)
-        .map_err(|error| format!("{}: {error}", path.display()))?;
+    let contents =
+        fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
     contents
         .lines()
         .enumerate()
         .map(|(index, line)| {
             if line.trim().is_empty() {
-                return Err(format!("{}:{}: blank event line", path.display(), index + 1));
+                return Err(format!(
+                    "{}:{}: blank event line",
+                    path.display(),
+                    index + 1
+                ));
             }
             serde_json::from_str(line).map_err(|error| {
-                format!("{}:{}: invalid event JSON: {error}", path.display(), index + 1)
+                format!(
+                    "{}:{}: invalid event JSON: {error}",
+                    path.display(),
+                    index + 1
+                )
             })
         })
         .collect()
@@ -246,7 +257,10 @@ pub fn append_event(
     candidate.push(event.clone());
     let progress = replay_events(workflow, &candidate)?;
 
-    if let Some(parent) = path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
+    if let Some(parent) = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+    {
         fs::create_dir_all(parent).map_err(|error| format!("{}: {error}", parent.display()))?;
     }
     let mut file = OpenOptions::new()
@@ -271,17 +285,57 @@ mod tests {
         Workflow {
             id: "event-demo".into(),
             agents: vec![
-                Agent { id: "p".into(), role: "planner".into() },
-                Agent { id: "i".into(), role: "implementer".into() },
-                Agent { id: "r".into(), role: "reviewer".into() },
-                Agent { id: "t".into(), role: "tester".into() },
+                Agent {
+                    id: "p".into(),
+                    role: "planner".into(),
+                },
+                Agent {
+                    id: "i".into(),
+                    role: "implementer".into(),
+                },
+                Agent {
+                    id: "r".into(),
+                    role: "reviewer".into(),
+                },
+                Agent {
+                    id: "t".into(),
+                    role: "tester".into(),
+                },
             ],
             completed_tasks: vec![],
             tasks: vec![
-                Task { id: "plan".into(), title: "Plan".into(), role: "planning".into(), assignee: "p".into(), depends_on: vec![], review_by: None },
-                Task { id: "build".into(), title: "Build".into(), role: "implementation".into(), assignee: "i".into(), depends_on: vec!["plan".into()], review_by: Some("r".into()) },
-                Task { id: "review".into(), title: "Review".into(), role: "review".into(), assignee: "r".into(), depends_on: vec!["build".into()], review_by: None },
-                Task { id: "test".into(), title: "Test".into(), role: "testing".into(), assignee: "t".into(), depends_on: vec!["review".into()], review_by: None },
+                Task {
+                    id: "plan".into(),
+                    title: "Plan".into(),
+                    role: "planning".into(),
+                    assignee: "p".into(),
+                    depends_on: vec![],
+                    review_by: None,
+                },
+                Task {
+                    id: "build".into(),
+                    title: "Build".into(),
+                    role: "implementation".into(),
+                    assignee: "i".into(),
+                    depends_on: vec!["plan".into()],
+                    review_by: Some("r".into()),
+                },
+                Task {
+                    id: "review".into(),
+                    title: "Review".into(),
+                    role: "review".into(),
+                    assignee: "r".into(),
+                    depends_on: vec!["build".into()],
+                    review_by: None,
+                },
+                Task {
+                    id: "test".into(),
+                    title: "Test".into(),
+                    role: "testing".into(),
+                    assignee: "t".into(),
+                    depends_on: vec!["review".into()],
+                    review_by: None,
+                },
             ],
         }
     }
