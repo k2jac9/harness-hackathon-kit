@@ -175,3 +175,8 @@ This command stages files and prints a launch plan; it does not start Podman or 
 ### cgroup v2 measurement foundation
 
 The `cgroup_v2` module reads kernel-maintained `memory.current`, `memory.peak`, `pids.current`, `cpu.stat`, `memory.events`, and `pids.events` counters. It rejects missing or malformed files rather than reporting fabricated zeroes. Read a cgroup directory with `cargo run -- runner cgroup-snapshot <container-cgroup-directory>`. This returns one kernel-backed snapshot; the Podman process is not yet wired to discover and sample its container cgroup automatically, so these values are not yet included in execution results. In particular, `pids.current` is a point-in-time count, not a historical peak.
+
+
+### Bounded output capture primitive
+
+The `output_capture` module provides concurrent stdout/stderr readers that share one byte budget. It retains at most the configured total, continues draining both pipes to avoid child-process deadlocks, and exposes an overflow flag. The eventual process supervisor must observe that flag and terminate the workload; this primitive is not yet wired to a live Podman process, so output limits are not yet advertised as enforced.
