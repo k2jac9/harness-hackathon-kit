@@ -14,7 +14,7 @@ cd harness-hackathon-kit
 bash scripts/verify.sh
 ```
 
-Run the first Harness Arena example with `cargo run -- validate examples/challenges/hello-rust.json` and `cargo run -- score examples/challenges/hello-rust.json examples/results/sample-run.json`. See [docs/HARNESS_ARENA.md](docs/HARNESS_ARENA.md) for the evaluation contract. Validate the example multi-agent workflow with `cargo run -- workflow validate examples/workflows/feature-delivery.json`. Use `workflow claim`, `workflow complete`, and `workflow replay` for a local JSONL log, or the `workflow db-*` commands for transactional SQLite-backed coordination with atomic claims, five-minute leases, heartbeats, and expired-worker recovery. See [docs/MULTI_AGENT_COORDINATION.md](docs/MULTI_AGENT_COORDINATION.md) for commands and the coordination safety model.
+Run the first Harness Arena example with `cargo run -- validate examples/challenges/hello-rust.json` and `cargo run -- score examples/challenges/hello-rust.json examples/results/sample-run.json`. See [docs/HARNESS_ARENA.md](docs/HARNESS_ARENA.md) for the evaluation contract. Validate the example multi-agent workflow with `cargo run -- workflow validate examples/workflows/feature-delivery.json`. Use `workflow claim`, `workflow complete`, and `workflow replay` for a local JSONL log, or the `workflow db-*` commands for transactional SQLite-backed coordination with atomic claims, five-minute leases, heartbeats, and expired-worker recovery. See [docs/MULTI_AGENT_COORDINATION.md](docs/MULTI_AGENT_COORDINATION.md) for commands and the coordination safety model. The provider-neutral worker contract can be validated with `cargo run -- protocol validate-request examples/protocol/worker-request.json` and `cargo run -- protocol validate-response examples/protocol/worker-request.json examples/protocol/worker-response.json`.
 
 Start from the task brief in [templates/TASK_BRIEF.md](templates/TASK_BRIEF.md). Keep the implementation small, make requirements testable, and run verification after every meaningful change.
 
@@ -29,6 +29,7 @@ Start from the task brief in [templates/TASK_BRIEF.md](templates/TASK_BRIEF.md).
 - `src/coordination.rs`: deterministic workflow validation and ready-task reporting.
 - `src/event_log.rs`: append-and-sync JSONL event log with replayed task state.
 - `src/sqlite_store.rs`: transactional SQLite event store with atomic multi-process claims.
+- `src/worker_protocol.rs`: versioned provider-neutral worker request, response, artifact, and evidence contracts.
 - `examples/challenges/` and `examples/results/`: synthetic challenge and sample score input.
 - `scripts/verify.sh`: formatting, linting, and test gate.
 - `scripts/sanitize-logs.py`: best-effort redaction helper; not a guarantee of safety.
