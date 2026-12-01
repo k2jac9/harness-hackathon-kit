@@ -1,91 +1,236 @@
 use serde_json::Value;
-use std::{fs, os::unix::fs::PermissionsExt, path::Path, process::{Command, Stdio}};
+use std::{
+    fs,
+    os::unix::fs::PermissionsExt,
+    path::Path,
+    process::{Command, Stdio},
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Check { pub name: &'static str, pub passed: bool, pub detail: String }
+pub struct Check {
+    pub name: &'static str,
+    pub passed: bool,
+    pub detail: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Report { pub checks: Vec<Check> }
-impl Report { pub fn passed(&self) -> bool { self.checks.iter().all(|check| check.passed) } }
+pub struct Report {
+    pub checks: Vec<Check>,
+}
+
+impl Report {
+    pub fn passed(&self) -> bool {
+        self.checks.iter().all(|check| check.passed)
+    }
+}
 
 pub fn run(podman: &Path, runsc: &Path, seccomp: &Path) -> Report {
     let mut checks = Vec::new();
     executable(&mut checks, "Podman binary", podman);
     executable(&mut checks, "gVisor runsc binary", runsc);
-    let profile = fs::read(seccomp).ok().and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
-    checks.push(Check { name: "Seccomp profile", passed: matches!(profile, Some(Value::Object(_))), detail: format!("{} must be readable JSON object", seccomp.display()) });
+
+    let profile = fs::read(seccomp)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
+    checks.push(Check {
+        name: "Seccomp profile",
+        passed: matches!(profile, Some(Value::Object(_))),
+        detail: format!("{} must be readable JSON object", seccomp.display()),
+    });
+
     let uid_map = fs::read_to_string("/proc/self/uid_map").unwrap_or_default();
-    let mapped = uid_map.lines().next().and_then(parse_map).is_some_and(|(inside,outside,len)| inside == 0 && outside != 0 && len > 0);
-    checks.push(Check { name: "User namespace mapping", passed: mapped, detail: if mapped { "non-initial user namespace mapping found".into() } else { "rootless user namespace mapping not confirmed".into() } });
-    let userns = fs::read_to_string("/proc/sys/user/max_user_namespaces").ok().and_then(|v| v.trim().parse::<u64>().ok()).is_some_and(|v| v > 0);
-    checks.push(Check { name: "User namespace availability", passed: userns, detail: format!("max_user_namespaces > 0: {userns}") });
-    check_subordinate_ids(&mut checks);
-    let controllers = fs::read_to_string("/sys/fs/cgroup/cgroup.controllers").unwrap_or_default();
-    let cgroups = ["cpu","memory","pids"].iter().all(|required| controllers.split_whitespace().any(|v| v == *required));
-    checks.push(Check { name: "cgroup v2 controllers", passed: cgroups, detail: format!("available: {}", controllers.trim()) });
-    let info = Command::new(podman).args(["info","--format","json"]).stdin(Stdio::null()).output();
-    match info {
-        Ok(output) if output.status.success() => match serde_json::from_slice::<Value>(&output.stdout) {
-            Ok(json) => {
-                let rootless = json.pointer("/host/security/rootless").and_then(Value::as_bool).unwrap_or(false);
-                checks.push(Check { name: "Podman rootless mode", passed: rootless, detail: format!("reported rootless={rootless}") });
-                let version = json.pointer("/host/cgroupVersion").and_then(Value::as_str).unwrap_or("unknown");
-                checks.push(Check { name: "Podman cgroup version", passed: version == "v2", detail: format!("reported cgroup version {version}") });
-            },
-            Err(error) => checks.push(Check { name: "Podman info JSON", passed: false, detail: error.to_string() })
+    let mapped = uid_map
+        .lines()
+        .next()
+        .and_then(parse_map)
+        .is_some_and(|(inside, outside, len)| inside == 0 && outside != 0 && len > 0);
+    checks.push(Check {
+        name: "User namespace mapping",
+        passed: mapped,
+        detail: if mapped {
+            "non-initial user namespace mapping found".into()
+        } else {
+            "rootless user namespace mapping not confirmed".into()
         },
-        Ok(output) => checks.push(Check { name: "Podman info", passed: false, detail: format!("exit {}; {}", output.status, String::from_utf8_lossy(&output.stderr).trim()) }),
-        Err(error) => checks.push(Check { name: "Podman info", passed: false, detail: error.to_string() })
+    });
+
+    let userns = fs::read_to_string("/proc/sys/user/max_user_namespaces")
+        .ok()
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .is_some_and(|value| value > 0);
+    checks.push(Check {
+        name: "User namespace availability",
+        passed: userns,
+        detail: format!("max_user_namespaces > 0: {userns}"),
+    });
+
+    check_subordinate_ids(&mut checks);
+
+    let controllers = fs::read_to_string("/sys/fs/cgroup/cgroup.controllers").unwrap_or_default();
+    let cgroups = ["cpu", "memory", "pids"]
+        .iter()
+        .all(|required| controllers.split_whitespace().any(|value| value == *required));
+    checks.push(Check {
+        name: "cgroup v2 controllers",
+        passed: cgroups,
+        detail: format!("available: {}", controllers.trim()),
+    });
+
+    let info = Command::new(podman)
+        .args(["info", "--format", "json"])
+        .stdin(Stdio::null())
+        .output();
+    match info {
+        Ok(output) if output.status.success() => {
+            match serde_json::from_slice::<Value>(&output.stdout) {
+                Ok(json) => {
+                    let rootless = json
+                        .pointer("/host/security/rootless")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false);
+                    checks.push(Check {
+                        name: "Podman rootless mode",
+                        passed: rootless,
+                        detail: format!("reported rootless={rootless}"),
+                    });
+                    let version = json
+                        .pointer("/host/cgroupVersion")
+                        .and_then(Value::as_str)
+                        .unwrap_or("unknown");
+                    checks.push(Check {
+                        name: "Podman cgroup version",
+                        passed: version == "v2",
+                        detail: format!("reported cgroup version {version}"),
+                    });
+                }
+                Err(error) => checks.push(Check {
+                    name: "Podman info JSON",
+                    passed: false,
+                    detail: error.to_string(),
+                }),
+            }
+        }
+        Ok(output) => checks.push(Check {
+            name: "Podman info",
+            passed: false,
+            detail: format!(
+                "exit {}; {}",
+                output.status,
+                String::from_utf8_lossy(&output.stderr).trim()
+            ),
+        }),
+        Err(error) => checks.push(Check {
+            name: "Podman info",
+            passed: false,
+            detail: error.to_string(),
+        }),
     }
-    match Command::new(runsc).arg("--version").stdin(Stdio::null()).output() {
-        Ok(output) if output.status.success() => checks.push(Check { name: "gVisor runtime", passed: true, detail: String::from_utf8_lossy(&output.stdout).trim().into() }),
-        Ok(output) => checks.push(Check { name: "gVisor runtime", passed: false, detail: format!("exit {}; {}", output.status, String::from_utf8_lossy(&output.stderr).trim()) }),
-        Err(error) => checks.push(Check { name: "gVisor runtime", passed: false, detail: error.to_string() })
+
+    match Command::new(runsc)
+        .arg("--version")
+        .stdin(Stdio::null())
+        .output()
+    {
+        Ok(output) if output.status.success() => checks.push(Check {
+            name: "gVisor runtime",
+            passed: true,
+            detail: String::from_utf8_lossy(&output.stdout).trim().into(),
+        }),
+        Ok(output) => checks.push(Check {
+            name: "gVisor runtime",
+            passed: false,
+            detail: format!(
+                "exit {}; {}",
+                output.status,
+                String::from_utf8_lossy(&output.stderr).trim()
+            ),
+        }),
+        Err(error) => checks.push(Check {
+            name: "gVisor runtime",
+            passed: false,
+            detail: error.to_string(),
+        }),
     }
+
     Report { checks }
 }
 
-fn check_subordinate_ids(checks: &mut Vec<Check>) {
-    let uid = fs::read_to_string("/proc/self/status").ok().and_then(|status| {
-        status.lines().find(|line| line.starts_with("Uid:"))
-            .and_then(|line| line.split_whitespace().nth(1)?.parse::<u32>().ok())
+fn executable(checks: &mut Vec<Check>, name: &'static str, path: &Path) {
+    let passed =
+        fs::metadata(path).is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0);
+    checks.push(Check {
+        name,
+        passed,
+        detail: if passed {
+            format!("{} exists and is executable", path.display())
+        } else {
+            format!("{} is missing or not executable", path.display())
+        },
     });
-    let username = uid.and_then(|uid| fs::read_to_string("/etc/passwd").ok().and_then(|passwd| {
-        passwd.lines().find_map(|line| {
-            let fields: Vec<_> = line.split(':').collect();
-            (fields.len() >= 3 && fields[2].parse::<u32>().ok() == Some(uid)).then(|| fields[0].to_owned())
-        })
-    }));
+}
+
+fn parse_map(line: &str) -> Option<(u64, u64, u64)> {
+    let mut parts = line.split_whitespace();
+    Some((
+        parts.next()?.parse().ok()?,
+        parts.next()?.parse().ok()?,
+        parts.next()?.parse().ok()?,
+    ))
+}
+
+fn check_subordinate_ids(checks: &mut Vec<Check>) {
+    let uid = fs::read_to_string("/proc/self/status")
+        .ok()
+        .and_then(|status| {
+            status
+                .lines()
+                .find(|line| line.starts_with("Uid:"))
+                .and_then(|line| line.split_whitespace().nth(1)?.parse::<u32>().ok())
+        });
+    let username = uid.and_then(|uid| {
+        fs::read_to_string("/etc/passwd")
+            .ok()
+            .and_then(|passwd| {
+                passwd.lines().find_map(|line| {
+                    let fields: Vec<_> = line.split(':').collect();
+                    (fields.len() >= 3 && fields[2].parse::<u32>().ok() == Some(uid))
+                        .then(|| fields[0].to_owned())
+                })
+            })
+    });
     let valid = username.as_deref().is_some_and(|name| {
         has_subordinate_range("/etc/subuid", name) && has_subordinate_range("/etc/subgid", name)
     });
     checks.push(Check {
         name: "Subordinate UID/GID ranges",
         passed: valid,
-        detail: if valid { format!("65536+ subordinate IDs found for {}", username.unwrap()) }
-            else { "cannot confirm 65536+ subordinate UID and GID ranges for current user".into() },
+        detail: if valid {
+            format!("65536+ subordinate IDs found for {}", username.unwrap())
+        } else {
+            "cannot confirm 65536+ subordinate UID and GID ranges for current user".into()
+        },
     });
 }
+
 fn has_subordinate_range(path: &str, username: &str) -> bool {
-    fs::read_to_string(path).ok().is_some_and(|content| content.lines().any(|line| {
-        let fields: Vec<_> = line.split(':').collect();
-        fields.len() == 3 && fields[0] == username
-            && fields[1].parse::<u64>().is_ok()
-            && fields[2].parse::<u64>().is_ok_and(|length| length >= 65536)
-    }))
+    fs::read_to_string(path).ok().is_some_and(|content| {
+        content.lines().any(|line| {
+            let fields: Vec<_> = line.split(':').collect();
+            fields.len() == 3
+                && fields[0] == username
+                && fields[1].parse::<u64>().is_ok()
+                && fields[2].parse::<u64>().is_ok_and(|length| length >= 65536)
+        })
+    })
 }
-\nfn executable(checks: &mut Vec<Check>, name: &'static str, path: &Path) {
-    let passed = fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0);
-    checks.push(Check { name, passed, detail: if passed { format!("{} exists and is executable", path.display()) } else { format!("{} is missing or not executable", path.display()) } });
-}
-fn parse_map(line: &str) -> Option<(u64,u64,u64)> {
-    let mut parts = line.split_whitespace();
-    Some((parts.next()?.parse().ok()?,parts.next()?.parse().ok()?,parts.next()?.parse().ok()?))
-}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test] fn parses_user_namespace_mapping() {
-        assert_eq!(parse_map("0 1000 65536"),Some((0,1000,65536)));
-        assert_eq!(parse_map("bad map"),None);
+
+    #[test]
+    fn parses_user_namespace_mapping() {
+        assert_eq!(parse_map("0 1000 65536"), Some((0, 1000, 65536)));
+        assert_eq!(parse_map("bad map"), None);
     }
 }
