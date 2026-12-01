@@ -78,7 +78,7 @@ mod tests {
     #[test]
     fn computes_weighted_score() {
         let r = RunResult { agent: "agent".into(), duration_ms: 10_000, cost_usd: 0.02,
-            checks: vec![CheckResult { id: "unit".into(), passed: true,  }, CheckResult { id: "edge".into(), passed: false, details: String::new() }], security_findings: vec![] };
+            checks: vec![CheckResult { id: "unit".into(), passed: true }, CheckResult { id: "edge".into(), passed: false }], security_findings: vec![] };
         let card = score(&fixture(), &r).unwrap();
         assert_eq!(card.correctness, 66.67); assert_eq!(card.score, 81.17); assert_eq!(card.passed_checks, 1);
     }
