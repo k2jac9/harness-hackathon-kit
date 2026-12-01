@@ -328,7 +328,7 @@ fn run() -> Result<(), String> {
             );
         }
         Some("runner") if args.len() == 6 && args[2] == "preflight" => {
-            let report = host_preflight::run(Path::new(&args[3]), Path::new(&args[4]), Path::new(&args[5]));
+            let report = host_preflight::run(\n                Path::new(&args[3]),\n                Path::new(&args[4]),\n                Path::new(&args[5]),\n            );
             let output = serde_json::json!({
                 "passed": report.passed(),
                 "checks": report.checks.iter().map(|check| serde_json::json!({
@@ -336,13 +336,13 @@ fn run() -> Result<(), String> {
                 })).collect::<Vec<_>>(),
                 "execution_performed": false
             });
-            println!("{}", serde_json::to_string_pretty(&output).map_err(|error| error.to_string())?);
-            if !report.passed() { return Err("host preflight failed; execution must remain disabled".into()); }
+            println!(\n                "{}",\n                serde_json::to_string_pretty(&output).map_err(|error| error.to_string())?\n            );
+            if !report.passed() {\n                return Err("host preflight failed; execution must remain disabled".into());\n            }
         }
         Some("runner") if args.len() == 5 && args[2] == "cgroup-container" => {
             let directory = cgroup_discovery::discover(Path::new(&args[3]), &args[4])
                 .map_err(|error| error.to_string())?;
-            let snapshot = cgroup_v2::read_snapshot(&directory).map_err(|error| error.to_string())?;
+            let snapshot =\n                cgroup_v2::read_snapshot(&directory).map_err(|error| error.to_string())?;
             let output = serde_json::json!({
                 "cgroup_directory": directory,
                 "memory_current_bytes": snapshot.memory_current_bytes,
