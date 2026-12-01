@@ -80,32 +80,36 @@ pub fn execute(
         if budget.exceeded() {
             termination_confirmed = terminate_container(plan);
             let _ = child.kill();
-            let _ = child.wait();
+            let status = child
+                .wait()
+                .map_err(|error| RunnerError::Backend(format!("cannot reap Podman: {error}")))?;
             if !termination_confirmed {
+                let _ = join_capture(stdout_reader, "stdout");
+                let _ = join_capture(stderr_reader, "stderr");
                 return Err(RunnerError::Backend(
                     "output limit exceeded and container termination could not be confirmed"
                         .into(),
                 ));
             }
-            break child
-                .wait()
-                .map_err(|error| RunnerError::Backend(format!("cannot reap Podman: {error}")))?;
+            break status;
         }
 
         if started.elapsed() >= deadline {
             timed_out = true;
             termination_confirmed = terminate_container(plan);
             let _ = child.kill();
-            let _ = child.wait();
+            let status = child
+                .wait()
+                .map_err(|error| RunnerError::Backend(format!("cannot reap Podman: {error}")))?;
             if !termination_confirmed {
+                let _ = join_capture(stdout_reader, "stdout");
+                let _ = join_capture(stderr_reader, "stderr");
                 return Err(RunnerError::Backend(
                     "wall-time limit exceeded and container termination could not be confirmed"
                         .into(),
                 ));
             }
-            break child
-                .wait()
-                .map_err(|error| RunnerError::Backend(format!("cannot reap Podman: {error}")))?;
+            break status;
         }
         thread::sleep(Duration::from_millis(5));
     };
