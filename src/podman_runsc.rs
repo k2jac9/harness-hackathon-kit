@@ -146,7 +146,7 @@ pub fn build_plan_with_staged_inputs(
 mod tests {
     use super::*;
     use crate::execution_runner::{ExecutionLimits, InputMount, NetworkPolicy};
-    use std::{collections::BTreeMap, path::PathBuf};
+    use std::collections::BTreeMap;
 
     fn spec() -> ExecutionSpec {
         ExecutionSpec {
