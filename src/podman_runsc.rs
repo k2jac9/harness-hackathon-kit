@@ -42,7 +42,7 @@ pub fn build_plan(
             return Err(RunnerError::InvalidSpec(format!("{label} path must be absolute")));
         }
     }
-    if spec.inputs.len() > 0 {
+    if !spec.inputs.is_empty() {
         return Err(RunnerError::InvalidSpec(
             "artifact input staging is not implemented; refusing host-path mounts".into(),
         ));
