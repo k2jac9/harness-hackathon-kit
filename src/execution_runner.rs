@@ -55,6 +55,14 @@ pub struct BackendCapabilities {
     pub output_limits: bool,
     pub read_only_inputs: bool,
     pub network_isolation: bool,
+    pub read_only_rootfs: bool,
+    pub non_root_user: bool,
+    pub no_new_privileges: bool,
+    pub seccomp_profile: bool,
+    pub drop_all_capabilities: bool,
+    pub no_host_mounts: bool,
+    pub pid_namespace: bool,
+    pub user_namespace: bool,
 }
 
 impl BackendCapabilities {
@@ -67,6 +75,14 @@ impl BackendCapabilities {
             && self.output_limits
             && self.read_only_inputs
             && self.network_isolation
+            && self.read_only_rootfs
+            && self.non_root_user
+            && self.no_new_privileges
+            && self.seccomp_profile
+            && self.drop_all_capabilities
+            && self.no_host_mounts
+            && self.pid_namespace
+            && self.user_namespace
     }
 }
 
@@ -238,6 +254,14 @@ impl ExecutionBackend for UnavailableBackend {
             output_limits: false,
             read_only_inputs: false,
             network_isolation: false,
+            read_only_rootfs: false,
+            non_root_user: false,
+            no_new_privileges: false,
+            seccomp_profile: false,
+            drop_all_capabilities: false,
+            no_host_mounts: false,
+            pid_namespace: false,
+            user_namespace: false,
         }
     }
 
@@ -290,6 +314,14 @@ mod tests {
                 output_limits: true,
                 read_only_inputs: true,
                 network_isolation: true,
+                read_only_rootfs: true,
+                non_root_user: true,
+                no_new_privileges: true,
+                seccomp_profile: true,
+                drop_all_capabilities: true,
+                no_host_mounts: true,
+                pid_namespace: true,
+                user_namespace: true,
             }
         }
         fn execute(&self, spec: &ExecutionSpec) -> Result<ExecutionResult, RunnerError> {
