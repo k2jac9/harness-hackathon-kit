@@ -35,7 +35,8 @@ Start from the task brief in [templates/TASK_BRIEF.md](templates/TASK_BRIEF.md).
 - `src/artifact_staging.rs`: trusted-root artifact resolution, SHA-256 verification, bounded staging, and read-only copies.
 - `src/podman_runsc.rs`: hardened Podman + gVisor launch-plan builder with explicit container names.
 - `src/output_capture.rs` and `src/process_supervisor.rs`: bounded concurrent output capture and deadline/overflow supervision; not yet wired to a production backend.
-- `src/cgroup_v2.rs`: strict cgroup v2 metric reader; automatic container cgroup discovery is still outstanding.
+- `src/cgroup_v2.rs` and `src/cgroup_discovery.rs`: strict kernel cgroup v2 snapshots and Podman container-to-cgroup resolution.
+- `src/host_preflight.rs`: non-executing Linux host readiness checks for rootless Podman, gVisor, seccomp, user namespaces, subordinate IDs and cgroup v2.
 - `examples/challenges/` and `examples/results/`: synthetic challenge and sample score input.
 - `scripts/verify.sh`: formatting, linting, and test gate.
 - `scripts/sanitize-logs.py`: best-effort redaction helper; not a guarantee of safety.
