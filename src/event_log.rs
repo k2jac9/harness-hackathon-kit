@@ -442,16 +442,7 @@ mod tests {
         ));
         let flow = workflow();
 
-        append_event(
-            &path,
-            &flow,
-            "plan",
-            "p",
-            EventKind::Claimed,
-            vec![],
-            None,
-        )
-        .unwrap();
+        append_event(&path, &flow, "plan", "p", EventKind::Claimed, vec![], None).unwrap();
         let progress = append_event(
             &path,
             &flow,
@@ -466,7 +457,10 @@ mod tests {
         let events = read_events(&path).unwrap();
         assert_eq!(events.len(), 2);
         assert_eq!(progress.tasks["plan"].status, "completed");
-        assert_eq!(replay_events(&flow, &events).unwrap().completed_tasks, vec!["plan"]);
+        assert_eq!(
+            replay_events(&flow, &events).unwrap().completed_tasks,
+            vec!["plan"]
+        );
 
         fs::remove_file(path).unwrap();
     }
