@@ -89,3 +89,22 @@ SQLite claims and lease updates are atomic across processes sharing the same dat
 7. Gate external actions, deployments, and destructive operations behind explicit human approval.
 
 The public harness remains provider-neutral. Agent dispatch, sandboxed execution, evidence verification, distributed leases, and Google Cloud deployment are separate milestones. Keep private prompts, orchestration policies, memory implementations, and internal benchmarks outside this repository.
+
+
+## Provider-neutral worker protocol
+
+The worker protocol is a versioned boundary between the coordinator and execution adapters. Version 1 defines:
+
+- **WorkerRequest:** request/workflow/task identifiers, worker identity and role, task instructions, input artifact references, deadline, and resource limits.
+- **WorkerResponse:** matching correlation identifiers, terminal status, output artifacts, evidence, execution timestamps, and an optional error.
+- **ArtifactRef:** URI, SHA-256 digest, media type, and byte size.
+- **Evidence:** a typed explanation linked to an integrity-described artifact.
+
+Validate the request before dispatch. Validate the response against the original request before accepting it. Correlation identifiers must match, timestamps must be valid and within the deadline, and successful work must return an artifact or evidence. Artifact references accept only `artifact://` and `https://` schemes; local file paths and path traversal segments are rejected. Unknown JSON fields are rejected to make schema drift visible.
+
+```bash
+cargo run -- protocol validate-request examples/protocol/worker-request.json
+cargo run -- protocol validate-response examples/protocol/worker-request.json examples/protocol/worker-response.json
+```
+
+The protocol deliberately contains no provider SDK types, shell commands, executable payloads, credentials, or private orchestration policy. Provider adapters translate their native request/response formats at this boundary. Artifact digests are validated for format here; the artifact store must verify the actual bytes before use. Resource limits are declarations, not enforcement: a future isolated runner must enforce them at the operating-system or container boundary. This module validates contracts only; it does not dispatch workers or execute untrusted code.
