@@ -6,6 +6,8 @@ pub struct Workflow {
     pub id: String,
     pub agents: Vec<Agent>,
     pub tasks: Vec<Task>,
+    #[serde(default)]
+    pub completed_tasks: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -30,7 +32,7 @@ pub struct Task {
 pub struct WorkflowStatus {
     pub workflow_id: String,
     pub topological_order: Vec<String>,
-    pub initially_ready: Vec<String>,
+    pub ready_tasks: Vec<String>,
     pub task_count: usize,
 }
 
@@ -83,6 +85,13 @@ pub fn validate(workflow: &Workflow) -> Result<WorkflowStatus, String> {
         }
     }
 
+    let completed: HashSet<&str> = workflow.completed_tasks.iter().map(String::as_str).collect();
+    for completed_id in &completed {
+        if !tasks.contains_key(completed_id) {
+            return Err(format!("unknown completed task: {}", completed_id));
+        }
+    }
+
     let mut indegree: HashMap<&str, usize> = workflow
         .tasks
         .iter()
@@ -123,6 +132,11 @@ pub fn validate(workflow: &Workflow) -> Result<WorkflowStatus, String> {
             }
         }
 
+        if completed.contains(task.id.as_str())
+            && task.depends_on.iter().any(|dependency| !completed.contains(dependency.as_str()))
+        {
+            return Err(format!("completed task {} has incomplete dependencies", task.id));
+        }
         if task.role == "implementation" && task.review_by.is_none() {
             return Err(format!(
                 "implementation task {} requires independent review",
@@ -177,14 +191,14 @@ pub fn validate(workflow: &Workflow) -> Result<WorkflowStatus, String> {
     Ok(WorkflowStatus {
         workflow_id: workflow.id.clone(),
         topological_order: order,
-        initially_ready,
+        ready_tasks,
         task_count: workflow.tasks.len(),
     })
 }
 
 pub fn ready_tasks(workflow: &Workflow) -> Result<Vec<String>, String> {
     let status = validate(workflow)?;
-    Ok(status.initially_ready)
+    Ok(status.ready_tasks)
 }
 
 #[cfg(test)]
@@ -212,7 +226,7 @@ mod tests {
                     role: "tester".into(),
                 },
             ],
-            tasks: vec![
+            completed_tasks: vec![],\n            tasks: vec![
                 Task {
                     id: "plan".into(),
                     title: "Plan".into(),
@@ -256,7 +270,7 @@ mod tests {
             status.topological_order,
             vec!["plan", "build", "review", "test"]
         );
-        assert_eq!(status.initially_ready, vec!["plan"]);
+        assert_eq!(status.ready_tasks, vec!["plan"]);
     }
 
     #[test]
