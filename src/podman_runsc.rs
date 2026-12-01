@@ -82,6 +82,7 @@ pub fn build_plan_with_staged_inputs(
         if input.sha256 != staged.sha256
             || input.target != staged.target
             || staged.host_path.to_string_lossy().contains(':')
+            || staged.target.contains(':')
             || metadata.file_type().is_symlink()
             || !metadata.is_file()
             || !canonical_path.starts_with(
