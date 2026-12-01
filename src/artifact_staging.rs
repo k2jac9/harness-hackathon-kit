@@ -106,7 +106,7 @@ pub fn stage_inputs(
 fn artifact_relative_path(uri: &str) -> Result<PathBuf, RunnerError> {
     let raw = uri.strip_prefix("artifact://")
         .ok_or_else(|| RunnerError::InvalidSpec("only artifact:// inputs can be staged locally".into()))?;
-    if raw.is_empty() || raw.chars().any(|c| matches!(c, '?' | '#' | '%' | '\\\\' | ':')) {
+    if raw.is_empty() || raw.chars().any(|c| matches!(c, '?' | '#' | '%' | '\\' | ':')) {
         return Err(RunnerError::InvalidSpec("artifact URI contains unsupported syntax".into()));
     }
     let mut relative = PathBuf::new();
