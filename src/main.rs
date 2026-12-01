@@ -5,6 +5,8 @@ mod event_log;
 #[allow(dead_code)]
 mod execution_runner;
 mod podman_runsc;
+#[allow(dead_code)]
+mod output_capture;
 mod sqlite_store;
 mod worker_adapter;
 mod worker_protocol;
