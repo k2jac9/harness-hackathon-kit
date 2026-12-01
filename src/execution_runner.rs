@@ -136,26 +136,43 @@ pub trait ExecutionBackend {
 
 pub fn validate_spec(spec: &ExecutionSpec) -> Result<(), RunnerError> {
     if spec.execution_id.trim().is_empty() {
-        return Err(RunnerError::InvalidSpec("execution_id must be non-empty".into()));
+        return Err(RunnerError::InvalidSpec(
+            "execution_id must be non-empty".into(),
+        ));
     }
     let (image_name, digest) = spec.image.rsplit_once("@sha256:").ok_or_else(|| {
         RunnerError::InvalidSpec("image must be pinned with @sha256:<64 lowercase hex>".into())
     })?;
     if image_name.is_empty()
         || digest.len() != 64
-        || !digest.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        || !digest
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
     {
         return Err(RunnerError::InvalidSpec("image digest is malformed".into()));
     }
     if spec.argv.is_empty() || spec.argv[0].trim().is_empty() {
-        return Err(RunnerError::InvalidSpec("argv must include an executable".into()));
+        return Err(RunnerError::InvalidSpec(
+            "argv must include an executable".into(),
+        ));
     }
     if spec.argv.iter().any(|arg| arg.contains('\0')) {
-        return Err(RunnerError::InvalidSpec("argv must not contain NUL bytes".into()));
+        return Err(RunnerError::InvalidSpec(
+            "argv must not contain NUL bytes".into(),
+        ));
     }
     let executable = spec.argv[0].rsplit('/').next().unwrap_or(&spec.argv[0]);
-    if ["sh", "bash", "dash", "zsh", "fish", "cmd", "powershell", "pwsh"]
-        .contains(&executable)
+    if [
+        "sh",
+        "bash",
+        "dash",
+        "zsh",
+        "fish",
+        "cmd",
+        "powershell",
+        "pwsh",
+    ]
+    .contains(&executable)
     {
         return Err(RunnerError::InvalidSpec(
             "shell interpreters are not accepted as the entrypoint".into(),
@@ -167,7 +184,9 @@ pub fn validate_spec(spec: &ExecutionSpec) -> Result<(), RunnerError> {
         || spec.limits.max_processes == 0
         || spec.limits.max_output_bytes == 0
     {
-        return Err(RunnerError::InvalidSpec("all execution limits must be positive".into()));
+        return Err(RunnerError::InvalidSpec(
+            "all execution limits must be positive".into(),
+        ));
     }
     for (key, value) in &spec.env {
         if key.is_empty()
@@ -185,19 +204,31 @@ pub fn validate_spec(spec: &ExecutionSpec) -> Result<(), RunnerError> {
         if !(input.artifact_uri.starts_with("artifact://")
             || input.artifact_uri.starts_with("https://"))
         {
-            return Err(RunnerError::InvalidSpec("input must use artifact:// or https://".into()));
+            return Err(RunnerError::InvalidSpec(
+                "input must use artifact:// or https://".into(),
+            ));
         }
         if input.artifact_uri.contains("..") || input.artifact_uri.contains('\\') {
-            return Err(RunnerError::InvalidSpec("input URI contains traversal syntax".into()));
+            return Err(RunnerError::InvalidSpec(
+                "input URI contains traversal syntax".into(),
+            ));
         }
         if input.sha256.len() != 64
-            || !input.sha256.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            || !input
+                .sha256
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
         {
-            return Err(RunnerError::InvalidSpec("input SHA-256 digest is malformed".into()));
+            return Err(RunnerError::InvalidSpec(
+                "input SHA-256 digest is malformed".into(),
+            ));
         }
         if !input.target.starts_with('/')
             || input.target == "/"
-            || input.target.split('/').any(|part| part == "." || part == "..")
+            || input
+                .target
+                .split('/')
+                .any(|part| part == "." || part == "..")
             || !targets.insert(&input.target)
         {
             return Err(RunnerError::InvalidSpec(
@@ -218,7 +249,9 @@ pub fn execute_isolated<B: ExecutionBackend>(
     }
     let result = backend.execute(spec)?;
     if result.execution_id != spec.execution_id {
-        return Err(RunnerError::Backend("result execution_id does not match request".into()));
+        return Err(RunnerError::Backend(
+            "result execution_id does not match request".into(),
+        ));
     }
     let m = &result.measurements;
     if m.wall_time_ms > spec.limits.wall_time_ms
@@ -336,9 +369,14 @@ mod tests {
     struct WeakIsolationBackend;
 
     impl ExecutionBackend for WeakIsolationBackend {
-        fn name(&self) -> &'static str { "weak-isolation-test" }
+        fn name(&self) -> &'static str {
+            "weak-isolation-test"
+        }
         fn capabilities(&self) -> BackendCapabilities {
-            let mut capabilities = TestBackend { measurements: measurements() }.capabilities();
+            let mut capabilities = TestBackend {
+                measurements: measurements(),
+            }
+            .capabilities();
             capabilities.seccomp_profile = false;
             capabilities
         }
@@ -402,7 +440,9 @@ mod tests {
 
     #[test]
     fn accepts_results_within_enforced_limits() {
-        let backend = TestBackend { measurements: measurements() };
+        let backend = TestBackend {
+            measurements: measurements(),
+        };
         assert!(execute_isolated(&backend, &spec()).is_ok());
     }
 
@@ -410,7 +450,9 @@ mod tests {
     fn rejects_reported_resource_limit_breaches() {
         let mut measured = measurements();
         measured.peak_memory_bytes = 600 * 1024 * 1024;
-        let backend = TestBackend { measurements: measured };
+        let backend = TestBackend {
+            measurements: measured,
+        };
         assert!(matches!(
             execute_isolated(&backend, &spec()),
             Err(RunnerError::LimitViolation(_))

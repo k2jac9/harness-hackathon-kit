@@ -17,7 +17,10 @@ pub enum CgroupReadError {
     MissingFile(&'static str),
     Io(String),
     Malformed(&'static str),
-    MissingKey { file: &'static str, key: &'static str },
+    MissingKey {
+        file: &'static str,
+        key: &'static str,
+    },
 }
 
 impl std::fmt::Display for CgroupReadError {
@@ -26,7 +29,9 @@ impl std::fmt::Display for CgroupReadError {
             Self::MissingFile(file) => write!(f, "required cgroup v2 file is missing: {file}"),
             Self::Io(message) => write!(f, "cannot read cgroup v2 metrics: {message}"),
             Self::Malformed(file) => write!(f, "malformed cgroup v2 metrics file: {file}"),
-            Self::MissingKey { file, key } => write!(f, "cgroup v2 file {file} is missing key {key}"),
+            Self::MissingKey { file, key } => {
+                write!(f, "cgroup v2 file {file} is missing key {key}")
+            }
         }
     }
 }
@@ -66,10 +71,16 @@ fn read_text(directory: &Path, name: &'static str) -> Result<String, CgroupReadE
 }
 
 fn read_number(directory: &Path, name: &'static str) -> Result<u64, CgroupReadError> {
-    read_text(directory, name)?.trim().parse().map_err(|_| CgroupReadError::Malformed(name))
+    read_text(directory, name)?
+        .trim()
+        .parse()
+        .map_err(|_| CgroupReadError::Malformed(name))
 }
 
-fn read_key_values(directory: &Path, name: &'static str) -> Result<HashMap<String, u64>, CgroupReadError> {
+fn read_key_values(
+    directory: &Path,
+    name: &'static str,
+) -> Result<HashMap<String, u64>, CgroupReadError> {
     let content = read_text(directory, name)?;
     let mut values = HashMap::new();
     for line in content.lines() {
@@ -79,7 +90,9 @@ fn read_key_values(directory: &Path, name: &'static str) -> Result<HashMap<Strin
         if parts.next().is_some() {
             return Err(CgroupReadError::Malformed(name));
         }
-        let parsed = value.parse().map_err(|_| CgroupReadError::Malformed(name))?;
+        let parsed = value
+            .parse()
+            .map_err(|_| CgroupReadError::Malformed(name))?;
         if values.insert(key.to_owned(), parsed).is_some() {
             return Err(CgroupReadError::Malformed(name));
         }
@@ -92,25 +105,42 @@ fn required(
     file: &'static str,
     key: &'static str,
 ) -> Result<u64, CgroupReadError> {
-    values.get(key).copied().ok_or(CgroupReadError::MissingKey { file, key })
+    values
+        .get(key)
+        .copied()
+        .ok_or(CgroupReadError::MissingKey { file, key })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{fs, path::PathBuf, sync::atomic::{AtomicU64, Ordering}};
+    use std::{
+        fs,
+        path::PathBuf,
+        sync::atomic::{AtomicU64, Ordering},
+    };
     static NEXT: AtomicU64 = AtomicU64::new(0);
 
     fn fixture() -> PathBuf {
         let path = std::env::temp_dir().join(format!(
-            "harness-cgroup-test-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)
+            "harness-cgroup-test-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
         ));
         fs::create_dir_all(&path).unwrap();
         fs::write(path.join("memory.current"), "4096\n").unwrap();
         fs::write(path.join("memory.peak"), "8192\n").unwrap();
         fs::write(path.join("pids.current"), "3\n").unwrap();
-        fs::write(path.join("cpu.stat"), "usage_usec 2500\nuser_usec 1800\nsystem_usec 700\n").unwrap();
-        fs::write(path.join("memory.events"), "low 0\nhigh 0\nmax 1\noom 0\noom_kill 0\n").unwrap();
+        fs::write(
+            path.join("cpu.stat"),
+            "usage_usec 2500\nuser_usec 1800\nsystem_usec 700\n",
+        )
+        .unwrap();
+        fs::write(
+            path.join("memory.events"),
+            "low 0\nhigh 0\nmax 1\noom 0\noom_kill 0\n",
+        )
+        .unwrap();
         fs::write(path.join("pids.events"), "max 0\n").unwrap();
         path
     }
@@ -130,7 +160,10 @@ mod tests {
     fn fails_closed_when_required_counter_is_missing() {
         let path = fixture();
         fs::remove_file(path.join("memory.peak")).unwrap();
-        assert_eq!(read_snapshot(&path).unwrap_err(), CgroupReadError::MissingFile("memory.peak"));
+        assert_eq!(
+            read_snapshot(&path).unwrap_err(),
+            CgroupReadError::MissingFile("memory.peak")
+        );
         fs::remove_dir_all(path).unwrap();
     }
 
@@ -138,7 +171,10 @@ mod tests {
     fn rejects_malformed_counter_files() {
         let path = fixture();
         fs::write(path.join("cpu.stat"), "usage_usec not-a-number\n").unwrap();
-        assert_eq!(read_snapshot(&path).unwrap_err(), CgroupReadError::Malformed("cpu.stat"));
+        assert_eq!(
+            read_snapshot(&path).unwrap_err(),
+            CgroupReadError::Malformed("cpu.stat")
+        );
         fs::remove_dir_all(path).unwrap();
     }
 }

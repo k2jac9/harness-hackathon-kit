@@ -126,7 +126,10 @@ impl ArtifactRef {
 impl WorkerRequest {
     pub fn validate(&self) -> Result<(), String> {
         if self.protocol_version != PROTOCOL_VERSION {
-            return Err(format!("unsupported protocol version: {}", self.protocol_version));
+            return Err(format!(
+                "unsupported protocol version: {}",
+                self.protocol_version
+            ));
         }
         for (name, value) in [
             ("request_id", self.request_id.as_str()),
@@ -164,7 +167,10 @@ impl WorkerRequest {
 impl WorkerResponse {
     pub fn validate(&self, request: &WorkerRequest) -> Result<(), String> {
         if self.protocol_version != PROTOCOL_VERSION {
-            return Err(format!("unsupported protocol version: {}", self.protocol_version));
+            return Err(format!(
+                "unsupported protocol version: {}",
+                self.protocol_version
+            ));
         }
         if self.request_id != request.request_id
             || self.workflow_id != request.workflow_id
@@ -173,9 +179,7 @@ impl WorkerResponse {
         {
             return Err("response correlation fields do not match the request".into());
         }
-        if self.started_at_unix_ms == 0
-            || self.finished_at_unix_ms < self.started_at_unix_ms
-        {
+        if self.started_at_unix_ms == 0 || self.finished_at_unix_ms < self.started_at_unix_ms {
             return Err("response timestamps are invalid".into());
         }
         if self.finished_at_unix_ms > request.deadline_unix_ms {
@@ -210,12 +214,20 @@ impl WorkerResponse {
                         "successful response must include an output artifact or evidence".into(),
                     );
                 }
-                if self.error.as_ref().is_some_and(|message| !message.trim().is_empty()) {
+                if self
+                    .error
+                    .as_ref()
+                    .is_some_and(|message| !message.trim().is_empty())
+                {
                     return Err("successful response must not include an error".into());
                 }
             }
             WorkerStatus::Failed => {
-                if !self.error.as_ref().is_some_and(|message| !message.trim().is_empty()) {
+                if !self
+                    .error
+                    .as_ref()
+                    .is_some_and(|message| !message.trim().is_empty())
+                {
                     return Err("failed response must include a non-empty error".into());
                 }
             }
@@ -244,7 +256,10 @@ mod tests {
             request_id: "req-1".into(),
             workflow_id: "workflow-1".into(),
             task_id: "task-1".into(),
-            agent: WorkerIdentity { id: "worker-1".into(), role: "implementer".into() },
+            agent: WorkerIdentity {
+                id: "worker-1".into(),
+                role: "implementer".into(),
+            },
             title: "Implement feature".into(),
             instructions: "Implement the requested change and report evidence.".into(),
             input_artifacts: vec![artifact("artifact://inputs/spec.json")],
@@ -289,7 +304,10 @@ mod tests {
     fn rejects_unsupported_protocol_version() {
         let mut request = request();
         request.protocol_version = 2;
-        assert!(request.validate().unwrap_err().contains("unsupported protocol"));
+        assert!(request
+            .validate()
+            .unwrap_err()
+            .contains("unsupported protocol"));
     }
 
     #[test]
@@ -310,7 +328,10 @@ mod tests {
         let request = request();
         let mut response = response();
         response.request_id = "different".into();
-        assert!(response.validate(&request).unwrap_err().contains("correlation"));
+        assert!(response
+            .validate(&request)
+            .unwrap_err()
+            .contains("correlation"));
     }
 
     #[test]
@@ -319,7 +340,10 @@ mod tests {
         let mut response = response();
         response.output_artifacts.clear();
         response.evidence.clear();
-        assert!(response.validate(&request).unwrap_err().contains("must include"));
+        assert!(response
+            .validate(&request)
+            .unwrap_err()
+            .contains("must include"));
     }
 
     #[test]
@@ -329,7 +353,10 @@ mod tests {
         let mut response = response();
         response.finished_at_unix_ms =
             response.started_at_unix_ms + request.resources.wall_time_ms + 1;
-        assert!(response.validate(&request).unwrap_err().contains("wall_time_ms"));
+        assert!(response
+            .validate(&request)
+            .unwrap_err()
+            .contains("wall_time_ms"));
     }
 
     #[test]
@@ -337,7 +364,10 @@ mod tests {
         let request = request();
         let mut response = response();
         response.output_artifacts[0].size_bytes = request.resources.max_output_bytes + 1;
-        assert!(response.validate(&request).unwrap_err().contains("max_output_bytes"));
+        assert!(response
+            .validate(&request)
+            .unwrap_err()
+            .contains("max_output_bytes"));
     }
 
     #[test]
@@ -345,7 +375,10 @@ mod tests {
         let request = request();
         let mut response = response();
         response.finished_at_unix_ms = 2_001;
-        assert!(response.validate(&request).unwrap_err().contains("deadline"));
+        assert!(response
+            .validate(&request)
+            .unwrap_err()
+            .contains("deadline"));
     }
 
     #[test]

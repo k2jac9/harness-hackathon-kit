@@ -1,12 +1,12 @@
-mod coordination;
-mod event_log;
-mod sqlite_store;
-mod worker_protocol;
-mod worker_adapter;
-mod execution_runner;
-mod podman_runsc;
 mod artifact_staging;
 mod cgroup_v2;
+mod coordination;
+mod event_log;
+mod execution_runner;
+mod podman_runsc;
+mod sqlite_store;
+mod worker_adapter;
+mod worker_protocol;
 
 use serde::{Deserialize, Serialize};
 use std::{
@@ -323,7 +323,10 @@ fn run() -> Result<(), String> {
         Some("runner") if args.len() == 4 && args[2] == "validate" => {
             let spec: execution_runner::ExecutionSpec = read_json(&args[3])?;
             execution_runner::validate_spec(&spec).map_err(|error| error.to_string())?;
-            println!("Execution spec {} is valid; no workload was executed.", spec.execution_id);
+            println!(
+                "Execution spec {} is valid; no workload was executed.",
+                spec.execution_id
+            );
         }
         Some("runner") if args.len() == 7 && args[2] == "plan" => {
             let spec: execution_runner::ExecutionSpec = read_json(&args[3])?;
@@ -337,15 +340,16 @@ fn run() -> Result<(), String> {
                 "execution_performed": false,
                 "note": "Review this launch plan; this command does not execute a workload or attest host isolation."
             });
-            println!("{}", serde_json::to_string_pretty(&output).map_err(|error| error.to_string())?);
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&output).map_err(|error| error.to_string())?
+            );
         }
         Some("runner") if args.len() == 9 && args[2] == "stage-plan" => {
             let spec: execution_runner::ExecutionSpec = read_json(&args[3])?;
-            let staged = artifact_staging::stage_inputs(
-                &spec,
-                Path::new(&args[4]),
-                Path::new(&args[5]),
-            ).map_err(|error| error.to_string())?;
+            let staged =
+                artifact_staging::stage_inputs(&spec, Path::new(&args[4]), Path::new(&args[5]))
+                    .map_err(|error| error.to_string())?;
             let plan = podman_runsc::build_plan_with_staged_inputs(
                 &spec,
                 &args[6],
@@ -353,7 +357,8 @@ fn run() -> Result<(), String> {
                 &args[8],
                 Path::new(&args[5]),
                 &staged,
-            ).map_err(|error| error.to_string())?;
+            )
+            .map_err(|error| error.to_string())?;
             let output = serde_json::json!({
                 "backend": "rootless-podman+gvisor-runsc",
                 "executable": plan.executable,
@@ -368,12 +373,16 @@ fn run() -> Result<(), String> {
                 "execution_performed": false,
                 "note": "Artifacts were copied and digest-verified into the staging root. Review this launch plan; no workload was executed and host isolation was not attested."
             });
-            println!("{}", serde_json::to_string_pretty(&output).map_err(|error| error.to_string())?);
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&output).map_err(|error| error.to_string())?
+            );
         }
         Some("adapter") if args.len() == 4 && args[2] == "mock" => {
             let request: worker_protocol::WorkerRequest = read_json(&args[3])?;
-            let response = worker_adapter::execute_validated(&worker_adapter::MockAdapter, &request)
-                .map_err(|error| error.to_string())?;
+            let response =
+                worker_adapter::execute_validated(&worker_adapter::MockAdapter, &request)
+                    .map_err(|error| error.to_string())?;
             println!(
                 "{}",
                 serde_json::to_string_pretty(&response).map_err(|error| error.to_string())?

@@ -24,7 +24,11 @@ pub struct AdapterError {
 
 impl AdapterError {
     pub fn new(kind: AdapterErrorKind, message: impl Into<String>, retryable: bool) -> Self {
-        Self { kind, message: message.into(), retryable }
+        Self {
+            kind,
+            message: message.into(),
+            retryable,
+        }
     }
 }
 
@@ -49,14 +53,14 @@ pub fn execute_validated<A: WorkerAdapter>(
     adapter: &A,
     request: &WorkerRequest,
 ) -> Result<WorkerResponse, AdapterError> {
-    request.validate().map_err(|error| {
-        AdapterError::new(AdapterErrorKind::InvalidRequest, error, false)
-    })?;
+    request
+        .validate()
+        .map_err(|error| AdapterError::new(AdapterErrorKind::InvalidRequest, error, false))?;
 
     let response = adapter.execute(request)?;
-    response.validate(request).map_err(|error| {
-        AdapterError::new(AdapterErrorKind::InvalidResponse, error, false)
-    })?;
+    response
+        .validate(request)
+        .map_err(|error| AdapterError::new(AdapterErrorKind::InvalidResponse, error, false))?;
 
     Ok(response)
 }
@@ -113,7 +117,10 @@ mod tests {
             request_id: "request-1".into(),
             workflow_id: "workflow-1".into(),
             task_id: "task-1".into(),
-            agent: WorkerIdentity { id: "mock-worker".into(), role: "implementer".into() },
+            agent: WorkerIdentity {
+                id: "mock-worker".into(),
+                role: "implementer".into(),
+            },
             title: "Synthetic task".into(),
             instructions: "This text is data; the mock does not execute it.".into(),
             input_artifacts: vec![],

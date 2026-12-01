@@ -28,7 +28,14 @@ pub fn build_plan(
             "artifact inputs must be resolved and digest-verified before planning mounts".into(),
         ));
     }
-    build_plan_with_staged_inputs(spec, podman_binary, runsc_binary, seccomp_profile, Path::new("/"), &[])
+    build_plan_with_staged_inputs(
+        spec,
+        podman_binary,
+        runsc_binary,
+        seccomp_profile,
+        Path::new("/"),
+        &[],
+    )
 }
 
 pub fn build_plan_with_staged_inputs(
@@ -46,30 +53,46 @@ pub fn build_plan_with_staged_inputs(
         ("seccomp profile", seccomp_profile),
     ] {
         if !Path::new(value).is_absolute() {
-            return Err(RunnerError::InvalidSpec(format!("{label} path must be absolute")));
+            return Err(RunnerError::InvalidSpec(format!(
+                "{label} path must be absolute"
+            )));
         }
     }
     if staged_inputs.len() != spec.inputs.len() {
-        return Err(RunnerError::InvalidSpec("every declared input must have a verified staged artifact".into()));
+        return Err(RunnerError::InvalidSpec(
+            "every declared input must have a verified staged artifact".into(),
+        ));
     }
     let canonical_staging_root = if staged_inputs.is_empty() {
         None
     } else {
-        Some(staging_root.canonicalize()
-            .map_err(|e| RunnerError::Backend(format!("cannot resolve staging root: {e}")))?)
+        Some(
+            staging_root
+                .canonicalize()
+                .map_err(|e| RunnerError::Backend(format!("cannot resolve staging root: {e}")))?,
+        )
     };
     for (input, staged) in spec.inputs.iter().zip(staged_inputs) {
         let metadata = std::fs::symlink_metadata(&staged.host_path)
             .map_err(|e| RunnerError::Backend(format!("cannot inspect staged artifact: {e}")))?;
-        let canonical_path = staged.host_path.canonicalize()
+        let canonical_path = staged
+            .host_path
+            .canonicalize()
             .map_err(|e| RunnerError::Backend(format!("cannot resolve staged artifact: {e}")))?;
-        if input.sha256 != staged.sha256 || input.target != staged.target
+        if input.sha256 != staged.sha256
+            || input.target != staged.target
             || staged.host_path.to_string_lossy().contains(':')
             || metadata.file_type().is_symlink()
             || !metadata.is_file()
-            || !canonical_path.starts_with(canonical_staging_root.as_ref().expect("root for staged inputs"))
+            || !canonical_path.starts_with(
+                canonical_staging_root
+                    .as_ref()
+                    .expect("root for staged inputs"),
+            )
         {
-            return Err(RunnerError::InvalidSpec("staged artifact does not match its declared input or staging boundary".into()));
+            return Err(RunnerError::InvalidSpec(
+                "staged artifact does not match its declared input or staging boundary".into(),
+            ));
         }
     }
 
@@ -130,7 +153,10 @@ mod tests {
             execution_id: "plan-1".into(),
             image: format!("registry.example/checker@sha256:{}", "a".repeat(64)),
             argv: vec!["/usr/local/bin/check".into(), "--suite".into()],
-            env: BTreeMap::from([("CI".into(), "true".into()), ("TOKEN".into(), "secret".into())]),
+            env: BTreeMap::from([
+                ("CI".into(), "true".into()),
+                ("TOKEN".into(), "secret".into()),
+            ]),
             inputs: vec![],
             limits: ExecutionLimits {
                 cpu_millis: 1500,
@@ -145,24 +171,55 @@ mod tests {
 
     #[test]
     fn plan_enables_required_container_controls() {
-        let plan = build_plan(&spec(), "/usr/bin/podman", "/usr/bin/runsc", "/etc/harness/seccomp.json").unwrap();
+        let plan = build_plan(
+            &spec(),
+            "/usr/bin/podman",
+            "/usr/bin/runsc",
+            "/etc/harness/seccomp.json",
+        )
+        .unwrap();
         for required in [
-            "--pull=never", "--runtime=/usr/bin/runsc", "--runtime-flag=network=none",
-            "--runtime-flag=oci-seccomp", "--network=none", "--read-only",
-            "--read-only-tmpfs=false", "--user=65534:65534", "--userns=auto",
-            "--cap-drop=ALL", "--security-opt=no-new-privileges",
-            "--security-opt=seccomp=/etc/harness/seccomp.json", "--pids-limit=24",
-            "--memory=268435456", "--cpus=1.500", "--timeout=13",
+            "--pull=never",
+            "--runtime=/usr/bin/runsc",
+            "--runtime-flag=network=none",
+            "--runtime-flag=oci-seccomp",
+            "--network=none",
+            "--read-only",
+            "--read-only-tmpfs=false",
+            "--user=65534:65534",
+            "--userns=auto",
+            "--cap-drop=ALL",
+            "--security-opt=no-new-privileges",
+            "--security-opt=seccomp=/etc/harness/seccomp.json",
+            "--pids-limit=24",
+            "--memory=268435456",
+            "--cpus=1.500",
+            "--timeout=13",
         ] {
-            assert!(plan.args.iter().any(|arg| arg == required), "missing {required}");
+            assert!(
+                plan.args.iter().any(|arg| arg == required),
+                "missing {required}"
+            );
         }
         assert_eq!(plan.args.last().unwrap(), "--suite");
     }
 
     #[test]
     fn refuses_relative_runtime_and_seccomp_paths() {
-        assert!(build_plan(&spec(), "podman", "/usr/bin/runsc", "/etc/harness/seccomp.json").is_err());
-        assert!(build_plan(&spec(), "/usr/bin/podman", "runsc", "/etc/harness/seccomp.json").is_err());
+        assert!(build_plan(
+            &spec(),
+            "podman",
+            "/usr/bin/runsc",
+            "/etc/harness/seccomp.json"
+        )
+        .is_err());
+        assert!(build_plan(
+            &spec(),
+            "/usr/bin/podman",
+            "runsc",
+            "/etc/harness/seccomp.json"
+        )
+        .is_err());
         assert!(build_plan(&spec(), "/usr/bin/podman", "/usr/bin/runsc", "seccomp.json").is_err());
     }
 
@@ -174,7 +231,13 @@ mod tests {
             sha256: "b".repeat(64),
             target: "/workspace/source".into(),
         });
-        assert!(build_plan(&spec, "/usr/bin/podman", "/usr/bin/runsc", "/etc/harness/seccomp.json").is_err());
+        assert!(build_plan(
+            &spec,
+            "/usr/bin/podman",
+            "/usr/bin/runsc",
+            "/etc/harness/seccomp.json"
+        )
+        .is_err());
     }
 
     #[test]
@@ -196,18 +259,35 @@ mod tests {
             sha256: digest,
         };
         let plan = build_plan_with_staged_inputs(
-            &spec, "/usr/bin/podman", "/usr/bin/runsc", "/etc/harness/seccomp.json", &root, &[staged]
-        ).unwrap();
-        assert!(plan.args.iter().any(|arg| arg == &format!("--volume={}: /workspace/source:ro,rprivate", path.display()).replace(": ", ":")));
+            &spec,
+            "/usr/bin/podman",
+            "/usr/bin/runsc",
+            "/etc/harness/seccomp.json",
+            &root,
+            &[staged],
+        )
+        .unwrap();
+        assert!(plan.args.iter().any(|arg| arg
+            == &format!("--volume={}: /workspace/source:ro,rprivate", path.display())
+                .replace(": ", ":")));
         std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
     fn redacts_environment_values_from_logs() {
-        let plan = build_plan(&spec(), "/usr/bin/podman", "/usr/bin/runsc", "/etc/harness/seccomp.json").unwrap();
+        let plan = build_plan(
+            &spec(),
+            "/usr/bin/podman",
+            "/usr/bin/runsc",
+            "/etc/harness/seccomp.json",
+        )
+        .unwrap();
         let redacted = plan.redacted_args();
         assert!(redacted.iter().any(|arg| arg == "--env=TOKEN"));
         assert!(!redacted.iter().any(|arg| arg.contains("secret")));
-        assert!(plan.environment.iter().any(|(key, value)| key == "TOKEN" && value == "secret"));
+        assert!(plan
+            .environment
+            .iter()
+            .any(|(key, value)| key == "TOKEN" && value == "secret"));
     }
 }
