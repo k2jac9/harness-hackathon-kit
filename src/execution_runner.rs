@@ -159,12 +159,16 @@ pub fn validate_spec(spec: &ExecutionSpec) -> Result<(), RunnerError> {
             || key.as_bytes()[0].is_ascii_digit()
             || value.contains('\0')
         {
-            return Err(RunnerError::InvalidSpec("environment contains an invalid key or value".into()));
+            return Err(RunnerError::InvalidSpec(
+                "environment contains an invalid key or value".into(),
+            ));
         }
     }
     let mut targets = std::collections::HashSet::new();
     for input in &spec.inputs {
-        if !(input.artifact_uri.starts_with("artifact://") || input.artifact_uri.starts_with("https://")) {
+        if !(input.artifact_uri.starts_with("artifact://")
+            || input.artifact_uri.starts_with("https://"))
+        {
             return Err(RunnerError::InvalidSpec("input must use artifact:// or https://".into()));
         }
         if input.artifact_uri.contains("..") || input.artifact_uri.contains('\\') {
@@ -180,7 +184,9 @@ pub fn validate_spec(spec: &ExecutionSpec) -> Result<(), RunnerError> {
             || input.target.split('/').any(|part| part == "." || part == "..")
             || !targets.insert(&input.target)
         {
-            return Err(RunnerError::InvalidSpec("input targets must be unique, absolute, and traversal-free".into()));
+            return Err(RunnerError::InvalidSpec(
+                "input targets must be unique, absolute, and traversal-free".into(),
+            ));
         }
     }
     Ok(())
@@ -271,12 +277,19 @@ mod tests {
     }
 
     impl ExecutionBackend for TestBackend {
-        fn name(&self) -> &'static str { "test-only" }
+        fn name(&self) -> &'static str {
+            "test-only"
+        }
         fn capabilities(&self) -> BackendCapabilities {
             BackendCapabilities {
-                immutable_images: true, cpu_limits: true, memory_limits: true,
-                wall_time_limits: true, process_limits: true, output_limits: true,
-                read_only_inputs: true, network_isolation: true,
+                immutable_images: true,
+                cpu_limits: true,
+                memory_limits: true,
+                wall_time_limits: true,
+                process_limits: true,
+                output_limits: true,
+                read_only_inputs: true,
+                network_isolation: true,
             }
         }
         fn execute(&self, spec: &ExecutionSpec) -> Result<ExecutionResult, RunnerError> {
