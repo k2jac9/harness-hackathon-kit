@@ -39,16 +39,16 @@ Example progression:
 WORKFLOW=examples/workflows/feature-delivery.json
 EVENTS=.harness-arena/workflow.jsonl
 
-cargo run -- workflow claim "$WORKFLOW" "$EVENTS" plan planner-1
+cargo run -- workflow claim "$WORKFLOW" "$EVENTS" plan planner
 cargo run -- workflow complete "$WORKFLOW" "$EVENTS" plan planner-1 artifact://plan.md
 
-cargo run -- workflow claim "$WORKFLOW" "$EVENTS" implement implementer-1
-cargo run -- workflow complete "$WORKFLOW" "$EVENTS" implementer-1 artifact://patch.diff
+cargo run -- workflow claim "$WORKFLOW" "$EVENTS" implement builder
+cargo run -- workflow complete "$WORKFLOW" "$EVENTS" builder artifact://patch.diff
 
-cargo run -- workflow claim "$WORKFLOW" "$EVENTS" review reviewer-1
+cargo run -- workflow claim "$WORKFLOW" "$EVENTS" review reviewer
 cargo run -- workflow complete "$WORKFLOW" "$EVENTS" review reviewer-1 artifact://review.json
 
-cargo run -- workflow claim "$WORKFLOW" "$EVENTS" verify tester-1
+cargo run -- workflow claim "$WORKFLOW" "$EVENTS" verify tester
 cargo run -- workflow complete "$WORKFLOW" "$EVENTS" verify tester-1 artifact://test-report.json
 
 cargo run -- workflow replay "$WORKFLOW" "$EVENTS"
