@@ -1,0 +1,12 @@
+{
+  "agent": "sample-agent",
+  "duration_ms": 185000,
+  "cost_usd": 0.034,
+  "checks": [
+    { "id": "normal-name", "passed": true, "details": "expected output" },
+    { "id": "trim-whitespace", "passed": true, "details": "whitespace normalized" },
+    { "id": "empty-input", "passed": false, "details": "returned empty string" },
+    { "id": "unicode-name", "passed": true, "details": "unicode preserved" }
+  ],
+  "security_findings": []
+}
