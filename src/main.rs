@@ -1,9 +1,11 @@
 mod coordination;
+mod event_log;
 
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},
     env, fs, process,
+    path::Path,
 };
 
 #[derive(Debug, Deserialize)]
@@ -193,6 +195,63 @@ fn run() -> Result<(), String> {
                 serde_json::to_string_pretty(&ready).map_err(|error| error.to_string())?
             );
         }
+        Some("workflow") if args.len() == 5 && args[2] == "replay" => {
+            let workflow: coordination::Workflow = read_json(&args[3])?;
+            let events = event_log::read_events(Path::new(&args[4]))?;
+            let progress = event_log::replay_events(&workflow, &events)?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&progress).map_err(|error| error.to_string())?
+            );
+        }
+        Some("workflow") if args.len() == 7 && args[2] == "claim" => {
+            let workflow: coordination::Workflow = read_json(&args[3])?;
+            let progress = event_log::append_event(
+                Path::new(&args[4]),
+                &workflow,
+                &args[5],
+                &args[6],
+                event_log::EventKind::Claimed,
+                vec![],
+                None,
+            )?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&progress).map_err(|error| error.to_string())?
+            );
+        }
+        Some("workflow") if args.len() >= 8 && args[2] == "complete" => {
+            let workflow: coordination::Workflow = read_json(&args[3])?;
+            let progress = event_log::append_event(
+                Path::new(&args[4]),
+                &workflow,
+                &args[5],
+                &args[6],
+                event_log::EventKind::Completed,
+                args[7..].to_vec(),
+                None,
+            )?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&progress).map_err(|error| error.to_string())?
+            );
+        }
+        Some("workflow") if args.len() == 8 && args[2] == "fail" => {
+            let workflow: coordination::Workflow = read_json(&args[3])?;
+            let progress = event_log::append_event(
+                Path::new(&args[4]),
+                &workflow,
+                &args[5],
+                &args[6],
+                event_log::EventKind::Failed,
+                vec![],
+                Some(args[7].clone()),
+            )?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&progress).map_err(|error| error.to_string())?
+            );
+        }
         Some("score") if args.len() == 4 => {
             let challenge: Challenge = read_json(&args[2])?;
             let result: RunResult = read_json(&args[3])?;
@@ -204,7 +263,7 @@ fn run() -> Result<(), String> {
         }
         _ => {
             return Err(
-                "usage: harness-arena validate <challenge.json> | score <challenge.json> <result.json> | workflow validate <workflow.json> | workflow ready <workflow.json>"
+                "usage: harness-arena validate <challenge.json> | score <challenge.json> <result.json> | workflow validate <workflow.json> | workflow ready <workflow.json> | workflow replay <workflow.json> <events.jsonl> | workflow claim <workflow.json> <events.jsonl> <task_id> <agent_id> | workflow complete <workflow.json> <events.jsonl> <task_id> <agent_id> <evidence_ref...> | workflow fail <workflow.json> <events.jsonl> <task_id> <agent_id> <reason>"
                     .into(),
             );
         }
