@@ -69,6 +69,12 @@ pub fn replay_events(
     events: &[WorkflowEvent],
 ) -> Result<WorkflowProgress, String> {
     coordination::validate(workflow)?;
+    if !workflow.completed_tasks.is_empty() {
+        return Err(
+            "event-log workflows must keep completed_tasks empty; replay is the source of truth"
+                .into(),
+        );
+    }
     let task_specs: HashMap<_, _> = workflow
         .tasks
         .iter()
@@ -405,5 +411,63 @@ mod tests {
         assert!(replay_events(&workflow(), &events)
             .unwrap_err()
             .contains("sequence mismatch"));
+    }
+
+    #[test]
+    fn rejects_events_from_an_unassigned_agent() {
+        let events = vec![event(1, "plan", "i", EventKind::Claimed)];
+        assert!(replay_events(&workflow(), &events)
+            .unwrap_err()
+            .contains("not assigned"));
+    }
+
+    #[test]
+    fn event_log_is_the_only_completion_source() {
+        let mut flow = workflow();
+        flow.completed_tasks = vec!["plan".into()];
+        assert!(replay_events(&flow, &[])
+            .unwrap_err()
+            .contains("replay is the source of truth"));
+    }
+
+    #[test]
+    fn appends_and_replays_jsonl_events() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
+        let path = std::env::temp_dir().join(format!(
+            "harness-arena-events-{}-{}.jsonl",
+            std::process::id(),
+            NEXT_ID.fetch_add(1, Ordering::Relaxed)
+        ));
+        let flow = workflow();
+
+        append_event(
+            &path,
+            &flow,
+            "plan",
+            "p",
+            EventKind::Claimed,
+            vec![],
+            None,
+        )
+        .unwrap();
+        let progress = append_event(
+            &path,
+            &flow,
+            "plan",
+            "p",
+            EventKind::Completed,
+            vec!["artifact://plan.md".into()],
+            None,
+        )
+        .unwrap();
+
+        let events = read_events(&path).unwrap();
+        assert_eq!(events.len(), 2);
+        assert_eq!(progress.tasks["plan"].status, "completed");
+        assert_eq!(replay_events(&flow, &events).unwrap().completed_tasks, vec!["plan"]);
+
+        fs::remove_file(path).unwrap();
     }
 }
