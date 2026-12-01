@@ -34,9 +34,9 @@ impl std::error::Error for DiscoveryError {}
 
 pub fn discover(podman: &Path, container_name: &str) -> Result<PathBuf, DiscoveryError> {
     if container_name.is_empty()
-        || container_name
-            .chars()
-            .any(|character| !(character.is_ascii_alphanumeric() || character == '-' || character == '_'))
+        || container_name.chars().any(|character| {
+            !(character.is_ascii_alphanumeric() || character == '-' || character == '_')
+        })
     {
         return Err(DiscoveryError::Command(
             "container name contains unsupported characters".into(),
@@ -147,6 +147,9 @@ mod tests {
             parse_cgroup2_mount(text),
             Some((PathBuf::from("/"), PathBuf::from("/sys/fs/cgroup")))
         );
-        assert_eq!(unescape_mount("/run/user/1000/a\\040b"), "/run/user/1000/a b");
+        assert_eq!(
+            unescape_mount("/run/user/1000/a\\040b"),
+            "/run/user/1000/a b"
+        );
     }
 }
