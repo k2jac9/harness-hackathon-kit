@@ -43,6 +43,7 @@ impl std::error::Error for AdapterError {}
 /// Provider implementations translate their native APIs to and from this contract.
 /// Implementations must not treat request instructions or artifact contents as trusted.
 pub trait WorkerAdapter {
+    #[allow(dead_code)]
     fn provider(&self) -> &'static str;
     fn execute(&self, request: &WorkerRequest) -> Result<WorkerResponse, AdapterError>;
 }
