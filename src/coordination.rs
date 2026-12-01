@@ -86,6 +86,9 @@ pub fn validate(workflow: &Workflow) -> Result<WorkflowStatus, String> {
     }
 
     let completed: HashSet<&str> = workflow.completed_tasks.iter().map(String::as_str).collect();
+    if completed.len() != workflow.completed_tasks.len() {
+        return Err("completed task list contains duplicates".into());
+    }
     for completed_id in &completed {
         if !tasks.contains_key(completed_id) {
             return Err(format!("unknown completed task: {}", completed_id));
@@ -232,7 +235,8 @@ mod tests {
                     role: "tester".into(),
                 },
             ],
-            completed_tasks: vec![],\n            tasks: vec![
+            completed_tasks: vec![],
+            tasks: vec![
                 Task {
                     id: "plan".into(),
                     title: "Plan".into(),
