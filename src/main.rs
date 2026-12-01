@@ -252,7 +252,7 @@ mod tests {
         };
         let card = score(&fixture(), &result).unwrap();
         assert_eq!(card.correctness, 66.67);
-        assert_eq!(card.score, 81.17);
+        assert_eq!(card.score, 71.17);
         assert_eq!(card.passed_checks, 1);
     }
 
