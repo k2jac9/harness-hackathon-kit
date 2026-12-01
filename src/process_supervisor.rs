@@ -16,6 +16,7 @@ pub struct SupervisedProcessResult {
     pub stdout: CapturedStream,
     pub stderr: CapturedStream,
     pub wall_time_ms: u64,
+    pub timed_out: bool,
     pub output_limit_exceeded: bool,
     /// False means the supervisor could not confirm that Podman stopped the
     /// container. Callers must treat that execution as unresolved.
@@ -123,6 +124,7 @@ pub fn execute(
         stdout,
         stderr,
         wall_time_ms,
+        timed_out,
         output_limit_exceeded,
         container_termination_confirmed: termination_confirmed,
     })
