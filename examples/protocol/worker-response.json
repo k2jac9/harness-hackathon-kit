@@ -1,0 +1,31 @@
+{
+  "protocol_version": 1,
+  "request_id": "demo-request-001",
+  "workflow_id": "feature-delivery",
+  "task_id": "implement",
+  "agent_id": "builder",
+  "status": "succeeded",
+  "output_artifacts": [
+    {
+      "uri": "artifact://feature-delivery/patch.diff",
+      "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "media_type": "text/x-diff",
+      "size_bytes": 4096
+    }
+  ],
+  "evidence": [
+    {
+      "kind": "test_report",
+      "description": "Unit and integration test report",
+      "artifact": {
+        "uri": "artifact://feature-delivery/test-report.json",
+        "digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "media_type": "application/json",
+        "size_bytes": 1024
+      }
+    }
+  ],
+  "started_at_unix_ms": 1796149900000,
+  "finished_at_unix_ms": 1796149960000,
+  "error": null
+}
