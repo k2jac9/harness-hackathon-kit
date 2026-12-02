@@ -2,7 +2,30 @@ use crate::artifact_staging::StagedInput;
 use crate::execution_registry::ExecutionRegistry;
 use crate::execution_runner::{ExecutionSpec, RunnerError};
 use sha2::{Digest, Sha256};
-use std::path::Path;
+use std::{path::Path, process::Command};
+
+/// Prevent ambient environment variables from redirecting an explicitly local
+/// Podman invocation or loading user-selected configuration into the runner.
+pub fn sanitize_podman_command(command: &mut Command) {
+    for key in [
+        "CONTAINER_HOST",
+        "CONTAINER_CONNECTION",
+        "DOCKER_HOST",
+        "CONTAINERS_CONF",
+        "CONTAINERS_CONF_OVERRIDE",
+        "CONTAINERS_STORAGE_CONF",
+        "REGISTRY_AUTH_FILE",
+        "CONTAINER_SSHKEY",
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "ALL_PROXY",
+        "NO_PROXY",
+        "LD_PRELOAD",
+        "LD_LIBRARY_PATH",
+    ] {
+        command.env_remove(key);
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PodmanRunscPlan {
