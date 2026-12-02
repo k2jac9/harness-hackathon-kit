@@ -285,7 +285,7 @@ mod tests {
         command
             .args([
                 "-c",
-                "/usr/bin/printenv CONTAINER_HOST; /usr/bin/printenv DOCKER_HOST; /usr/bin/printenv CONTAINERS_CONF; true",
+                "printf '%s\\n' \"\${CONTAINER_HOST-unset}\" \"\${DOCKER_HOST-unset}\" \"\${CONTAINERS_CONF-unset}\"",
             ])
             .env("CONTAINER_HOST", "tcp://untrusted.example")
             .env("DOCKER_HOST", "unix:///tmp/remote.sock")
@@ -293,7 +293,7 @@ mod tests {
         sanitize_podman_command(&mut command);
         let output = command.output().unwrap();
         assert!(output.status.success());
-        assert!(output.stdout.is_empty());
+        assert_eq!(output.stdout, b"unset\\nunset\\nunset\\n");
     }
 
     #[test]
