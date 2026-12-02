@@ -513,7 +513,6 @@ mod tests {
         PodmanRunscPlan {
             executable: executable.into(),
             args: args.iter().map(|value| (*value).into()).collect(),
-            environment: vec![("HARNESS_TEST_VALUE".into(), "safe".into())],
             container_name: "harness-test-container".into(),
             execution_digest: "a".repeat(64),
         }
