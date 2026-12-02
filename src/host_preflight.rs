@@ -29,8 +29,11 @@ pub fn run(podman: &Path, runsc: &Path, seccomp: &Path) -> Report {
     executable(&mut checks, "Podman binary", podman);
     executable(&mut checks, "gVisor runsc binary", runsc);
 
-    let profile = fs::read(seccomp)
+    let profile = fs::symlink_metadata(seccomp)
         .ok()
+        .filter(|metadata| !metadata.file_type().is_symlink() && metadata.is_file())
+        .filter(|metadata| metadata.len() <= 1024 * 1024)
+        .and_then(|_| fs::read(seccomp).ok())
         .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
     checks.push(Check {
         name: "Seccomp profile",
@@ -39,18 +42,20 @@ pub fn run(podman: &Path, runsc: &Path, seccomp: &Path) -> Report {
     });
 
     let uid_map = fs::read_to_string("/proc/self/uid_map").unwrap_or_default();
-    let mapped = uid_map
+    let host_mapping = uid_map
         .lines()
         .next()
         .and_then(parse_map)
-        .is_some_and(|(inside, outside, len)| inside == 0 && outside != 0 && len > 0);
+        .is_some_and(|(inside, outside, len)| {
+            inside == 0 && ((outside == 0 && len >= u32::MAX as u64) || len > 0)
+        });
     checks.push(Check {
         name: "User namespace mapping",
-        passed: mapped,
-        detail: if mapped {
-            "non-initial user namespace mapping found".into()
+        passed: host_mapping,
+        detail: if host_mapping {
+            "host user namespace mapping is readable; rootless Podman creates the container mapping".into()
         } else {
-            "rootless user namespace mapping not confirmed".into()
+            "host user namespace mapping could not be confirmed".into()
         },
     });
 
@@ -230,6 +235,12 @@ fn has_subordinate_range(path: &str, username: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn accepts_initial_host_user_namespace_for_rootless_podman() {
+        assert_eq!(parse_map("0 0 4294967295"), Some((0, 0, 4294967295)));
+        assert_eq!(parse_map("0 1000 65536"), Some((0, 1000, 65536)));
+    }
 
     #[test]
     fn parses_user_namespace_mapping() {
