@@ -1,4 +1,5 @@
 use crate::artifact_staging::StagedInput;
+use crate::execution_registry::ExecutionRegistry;
 use crate::execution_runner::{ExecutionSpec, RunnerError};
 use sha2::{Digest, Sha256};
 use std::path::Path;
@@ -101,7 +102,8 @@ pub fn build_plan_with_staged_inputs(
     }
 
     let name_digest = Sha256::digest(spec.execution_id.as_bytes());
-    let container_name = format!("harness-{}", hex_prefix(&name_digest, 24));
+    let container_name = ExecutionRegistry::container_name_for(&spec.execution_id)
+        .map_err(RunnerError::InvalidSpec)?;
     let execution_digest = hex_prefix(&name_digest, 64);
     let cpu = format!("{:.3}", spec.limits.cpu_millis as f64 / 1000.0);
     let memory = spec.limits.memory_bytes.to_string();
