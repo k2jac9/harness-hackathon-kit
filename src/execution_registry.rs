@@ -1,9 +1,16 @@
 use rusqlite::{params, Connection, OptionalExtension};
 use sha2::{Digest, Sha256};
 use std::{
+    fs::{File, OpenOptions},
+    os::fd::AsRawFd,
+    os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
+
+pub(crate) struct RecoveryLock {
+    _file: File,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExecutionRecord {
@@ -15,6 +22,8 @@ pub struct ExecutionRecord {
     pub exit_code: Option<i32>,
     pub failure_reason: Option<String>,
     pub owner_pid: u32,
+    pub owner_start_time_ticks: Option<u64>,
+    pub owner_boot_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,33 +98,36 @@ impl ExecutionRegistry {
                     ON executions(state, updated_at_ms);",
             )
             .map_err(|error| format!("initialize execution registry: {error}"))?;
-        let has_owner_pid = {
-            let mut statement = connection
-                .prepare("PRAGMA table_info(executions)")
-                .map_err(|error| format!("inspect execution registry schema: {error}"))?;
-            let columns = statement
-                .query_map([], |row| row.get::<_, String>(1))
-                .map_err(|error| format!("read execution registry schema: {error}"))?;
-            let mut found = false;
-            for column in columns {
-                if column.map_err(|error| format!("read execution registry column: {error}"))?
-                    == "owner_pid"
-                {
-                    found = true;
-                    break;
-                }
+        for (column, definition) in [
+            ("owner_pid", "INTEGER NOT NULL DEFAULT 0"),
+            ("owner_start_time_ticks", "INTEGER"),
+            ("owner_boot_id", "TEXT"),
+        ] {
+            if !Self::has_column(&connection, column)? {
+                connection
+                    .execute(
+                        &format!("ALTER TABLE executions ADD COLUMN {column} {definition}"),
+                        [],
+                    )
+                    .map_err(|error| format!("migrate execution registry {column}: {error}"))?;
             }
-            found
-        };
-        if !has_owner_pid {
-            connection
-                .execute(
-                    "ALTER TABLE executions ADD COLUMN owner_pid INTEGER NOT NULL DEFAULT 0",
-                    [],
-                )
-                .map_err(|error| format!("migrate execution registry owner PID: {error}"))?;
         }
         Ok(registry)
+    }
+
+    fn has_column(connection: &Connection, wanted: &str) -> Result<bool, String> {
+        let mut statement = connection
+            .prepare("PRAGMA table_info(executions)")
+            .map_err(|error| format!("inspect execution registry schema: {error}"))?;
+        let columns = statement
+            .query_map([], |row| row.get::<_, String>(1))
+            .map_err(|error| format!("read execution registry schema: {error}"))?;
+        for column in columns {
+            if column.map_err(|error| format!("read execution registry column: {error}"))? == wanted {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     fn connect(&self) -> Result<Connection, String> {
@@ -204,6 +216,18 @@ impl ExecutionRegistry {
                     Box::new(error),
                 )
             })?,
+            owner_start_time_ticks: row
+                .get::<_, Option<i64>>(8)?
+                .map(u64::try_from)
+                .transpose()
+                .map_err(|error| {
+                    rusqlite::Error::FromSqlConversionFailure(
+                        8,
+                        rusqlite::types::Type::Integer,
+                        Box::new(error),
+                    )
+                })?,
+            owner_boot_id: row.get(9)?,
         })
     }
 
@@ -227,15 +251,23 @@ impl ExecutionRegistry {
         if owner_pid == 0 {
             return Err("execution owner PID must be positive".into());
         }
+        let (owner_start_time_ticks, owner_boot_id) = process_identity(owner_pid);
         let now = Self::now_ms()?;
         let connection = self.connect()?;
         connection
             .execute(
                 "INSERT INTO executions (
                     execution_id, container_name, state, created_at_ms,
-                    updated_at_ms, owner_pid
-                 ) VALUES (?1, ?2, 'prepared', ?3, ?3, ?4)",
-                params![execution_id, container_name, now, owner_pid],
+                    updated_at_ms, owner_pid, owner_start_time_ticks, owner_boot_id
+                 ) VALUES (?1, ?2, 'prepared', ?3, ?3, ?4, ?5, ?6)",
+                params![
+                    execution_id,
+                    container_name,
+                    now,
+                    owner_pid,
+                    owner_start_time_ticks.and_then(|value| i64::try_from(value).ok()),
+                    owner_boot_id
+                ],
             )
             .map_err(|error| format!("persist execution launch intent: {error}"))?;
         self.get(execution_id)?
@@ -313,12 +345,45 @@ impl ExecutionRegistry {
         Ok(())
     }
 
+    /// Acquire an OS advisory lock so only one recovery sweep can reconcile the
+    /// local registry at a time. The kernel releases this lock if the process dies.
+    pub(crate) fn acquire_recovery_lock(&self) -> Result<RecoveryLock, String> {
+        let mut lock_name = self.path.as_os_str().to_os_string();
+        lock_name.push(".recovery.lock");
+        let lock_path = PathBuf::from(lock_name);
+        let mut options = OpenOptions::new();
+        options.read(true).write(true).create(true);
+        options.mode(0o600).custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW);
+        let file = options
+            .open(&lock_path)
+            .map_err(|error| format!("open recovery lock {}: {error}", lock_path.display()))?;
+        let metadata = file
+            .metadata()
+            .map_err(|error| format!("inspect recovery lock: {error}"))?;
+        if !metadata.is_file()
+            || metadata.uid() != unsafe { libc::geteuid() }
+            || metadata.mode() & 0o077 != 0
+        {
+            return Err("recovery lock must be a private regular file owned by the current user".into());
+        }
+        let locked = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+        if locked != 0 {
+            let error = std::io::Error::last_os_error();
+            if matches!(error.raw_os_error(), Some(libc::EWOULDBLOCK) | Some(libc::EAGAIN)) {
+                return Err("another recovery sweep already holds the registry lock".into());
+            }
+            return Err(format!("acquire recovery lock: {error}"));
+        }
+        Ok(RecoveryLock { _file: file })
+    }
+
     pub fn get(&self, execution_id: &str) -> Result<Option<ExecutionRecord>, String> {
         let connection = self.connect()?;
         connection
             .query_row(
                 "SELECT execution_id, container_name, state, created_at_ms,
-                        updated_at_ms, exit_code, failure_reason, owner_pid
+                        updated_at_ms, exit_code, failure_reason, owner_pid,
+                        owner_start_time_ticks, owner_boot_id
                  FROM executions WHERE execution_id = ?1",
                 params![execution_id],
                 Self::decode,
@@ -334,7 +399,8 @@ impl ExecutionRegistry {
         let mut statement = connection
             .prepare(
                 "SELECT execution_id, container_name, state, created_at_ms,
-                        updated_at_ms, exit_code, failure_reason, owner_pid
+                        updated_at_ms, exit_code, failure_reason, owner_pid,
+                        owner_start_time_ticks, owner_boot_id
                  FROM executions
                  WHERE state IN ('prepared', 'running', 'terminating')
                  ORDER BY created_at_ms ASC",
@@ -353,6 +419,23 @@ impl ExecutionRegistry {
         }
         Ok(records)
     }
+}
+
+fn process_identity(pid: u32) -> (Option<u64>, Option<String>) {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok();
+    let start_time_ticks = stat.and_then(|stat| {
+        let close = stat.rfind(')')?;
+        stat[close + 1..]
+            .split_whitespace()
+            .nth(19)?
+            .parse::<u64>()
+            .ok()
+    });
+    let boot_id = std::fs::read_to_string("/proc/sys/kernel/random/boot_id")
+        .ok()
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty());
+    (start_time_ticks, boot_id)
 }
 
 #[cfg(test)]
