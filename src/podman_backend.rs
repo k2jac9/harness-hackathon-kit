@@ -8,8 +8,40 @@ use crate::{
 };
 use std::{
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, ExitStatus, Stdio},
+    thread,
+    time::{Duration, Instant},
 };
+
+fn run_podman_status(binary: &Path, args: &[&str]) -> Result<ExitStatus, String> {
+    const TIMEOUT: Duration = Duration::from_secs(10);
+    let mut command = Command::new(binary);
+    podman_runsc::sanitize_podman_command(&mut command);
+    let mut child = command
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|error| format!("cannot start bounded Podman image check: {error}"))?;
+    let started = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Ok(status),
+            Ok(None) if started.elapsed() < TIMEOUT => thread::sleep(Duration::from_millis(10)),
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("Podman image check exceeded its 10-second deadline".into());
+            }
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("cannot supervise Podman image check: {error}"));
+            }
+        }
+    }
+}
 
 /// Explicitly opt-in, local-only Podman + gVisor backend.
 ///
@@ -117,16 +149,11 @@ impl ExecutionBackend for PodmanRunscBackend {
 
         // Never pull an image implicitly. Operators must pre-stage the exact,
         // digest-pinned image and this check must succeed locally.
-        let mut podman_image = Command::new(&self.podman);
-        podman_runsc::sanitize_podman_command(&mut podman_image);
-        let image = podman_image
-            .arg("--remote=false")
-            .args(["image", "exists", &spec.image])
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .map_err(|error| RunnerError::Backend(format!("cannot check local image: {error}")))?;
+        let image = run_podman_status(
+            &self.podman,
+            &["--remote=false", "image", "exists", &spec.image],
+        )
+        .map_err(RunnerError::Backend)?;
         if !image.success() {
             return Err(RunnerError::Backend(
                 "digest-pinned image is not available locally; automatic pulls are disabled".into(),
