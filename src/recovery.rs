@@ -205,9 +205,10 @@ fn owner_process_is_alive(record: &ExecutionRecord) -> bool {
         return false;
     }
     let current_start = fields.get(19).and_then(|value| value.parse::<u64>().ok());
-    let (Some(expected_start), Some(expected_boot)) =
-        (record.owner_start_time_ticks, record.owner_boot_id.as_deref())
-    else {
+    let (Some(expected_start), Some(expected_boot)) = (
+        record.owner_start_time_ticks,
+        record.owner_boot_id.as_deref(),
+    ) else {
         return true;
     };
     let current_boot = match std::fs::read_to_string("/proc/sys/kernel/random/boot_id") {
@@ -489,7 +490,9 @@ mod tests {
         let name = container_name("pid-reuse");
         let mut record = registry.register_launch("pid-reuse", &name).unwrap();
         assert!(owner_process_is_alive(&record));
-        record.owner_start_time_ticks = record.owner_start_time_ticks.map(|ticks| ticks.saturating_add(1));
+        record.owner_start_time_ticks = record
+            .owner_start_time_ticks
+            .map(|ticks| ticks.saturating_add(1));
         assert!(!owner_process_is_alive(&record));
     }
 
