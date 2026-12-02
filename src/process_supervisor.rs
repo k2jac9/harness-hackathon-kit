@@ -71,26 +71,40 @@ impl SupervisedProcessResult {
     }
 }
 
-/// Execute only after a durable launch-intent record has been committed.
-/// Artifacts are removed only after container termination is confirmed. If
-/// cleanup fails, the registry remains non-terminal for a recovery retry.
+/// Reserve an execution before staging or other filesystem side effects.
 pub fn execute_registered(
     plan: &PodmanRunscPlan,
     spec: &ExecutionSpec,
     registry: &crate::execution_registry::ExecutionRegistry,
     staging_root: &Path,
 ) -> Result<ExecutionResult, RunnerError> {
+    validate_plan_identity(plan, spec)?;
+    registry
+        .register_launch(&spec.execution_id, &plan.container_name)
+        .map_err(RunnerError::Backend)?;
+    execute_prepared(plan, spec, registry, staging_root)
+}
+
+fn validate_plan_identity(plan: &PodmanRunscPlan, spec: &ExecutionSpec) -> Result<(), RunnerError> {
     crate::execution_runner::validate_spec(spec)?;
-    if spec.execution_id.trim().is_empty()
-        || plan.execution_digest != expected_execution_digest(&spec.execution_id)
-    {
+    if plan.execution_digest != expected_execution_digest(&spec.execution_id) {
         return Err(RunnerError::InvalidSpec(
             "launch plan execution identity does not match the request".into(),
         ));
     }
-    registry
-        .register_launch(&spec.execution_id, &plan.container_name)
-        .map_err(RunnerError::Backend)?;
+    Ok(())
+}
+
+/// Execute only after a durable launch-intent record has been committed.
+/// Artifacts are removed only after container termination is confirmed. If
+/// cleanup fails, the registry remains non-terminal for a recovery retry.
+pub fn execute_prepared(
+    plan: &PodmanRunscPlan,
+    spec: &ExecutionSpec,
+    registry: &crate::execution_registry::ExecutionRegistry,
+    staging_root: &Path,
+) -> Result<ExecutionResult, RunnerError> {
+    validate_plan_identity(plan, spec)?;
     registry
         .mark_running(&spec.execution_id)
         .map_err(RunnerError::Backend)?;
