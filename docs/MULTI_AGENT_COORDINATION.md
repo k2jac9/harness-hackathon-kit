@@ -155,7 +155,7 @@ The plan includes digest-pinned local images, gVisor OCI runtime selection, gVis
 
 ### Verified artifact staging
 
-Artifact-bearing specs must use `runner stage-plan`, not `runner plan`. The staging layer accepts only normalized `artifact://` paths beneath an administrator-controlled source root. It rejects traversal, encoded path syntax, symlinks, non-regular files, digest mismatches, files larger than 512 MiB, and input sets larger than 1 GiB. Verified bytes are copied beneath a private per-execution staging directory, re-hashed after copying, and made read-only before the launch plan receives a bind mount. The planner checks that each mount remains beneath the supplied staging root and emits read-only, private bind mounts.
+Artifact-bearing specs must use `runner stage-plan`, not `runner plan`. The staging layer accepts only normalized `artifact://` paths beneath an administrator-controlled source root; the source-root path itself must not be a symlink. It rejects traversal, encoded path syntax, symlinks, non-regular files, digest mismatches, files larger than 512 MiB, and input sets larger than 1 GiB. File opens use `O_NOFOLLOW` for the final path component. The staging root must be owned by the runner account and is secured to mode 0700; each per-execution directory is also private. Verified bytes are copied, re-hashed after copying, and made read-only before the launch plan receives a bind mount. The planner checks that each mount remains beneath the supplied staging root and emits read-only, private bind mounts.
 
 Example:
 
@@ -169,7 +169,7 @@ cargo run -- runner stage-plan \
   /etc/harness-arena/seccomp.json
 ```
 
-This command stages files and prints a launch plan; it does not start Podman or execute the workload. The source and staging roots must be provisioned and writable only by the trusted runner service. The experimental local execution command separately invokes the bounded supervisor, which drains stdout and stderr under one shared retention budget, watches the wall-time deadline, and verifies container ownership before termination. It fails closed when termination cannot be confirmed. A durable local registry records launch intent and recovery retries orphan cleanup and staged-artifact removal. This remains an experimental local path, not a production sandbox.
+This command stages files and prints a launch plan; it does not start Podman or execute the workload. The source and staging roots must be provisioned and writable only by the trusted runner service. The experimental local execution command separately invokes the bounded supervisor, which drains stdout and stderr under one shared retention budget, watches the wall-time deadline, and verifies container ownership before termination. Host preflight and local-image checks also use fixed deadlines; preflight output is capped. It fails closed when termination cannot be confirmed. A durable local registry records launch intent and recovery retries orphan cleanup and staged-artifact removal. This remains an experimental local path, not a production sandbox.
 
 
 ### cgroup v2 measurement foundation
@@ -195,7 +195,7 @@ Run the non-executing host checks before attempting to enable a worker:
 cargo run -- runner preflight /usr/bin/podman /usr/bin/runsc /etc/harness-arena/seccomp.json
 ```
 
-The report checks executable paths, seccomp JSON readability, rootless user-namespace mapping, user-namespace availability, subordinate UID/GID ranges, cgroup v2 CPU/memory/PID controllers, and Podman's reported rootless and cgroup-v2 configuration. A failed check exits non-zero. This is a host readiness report, not a security certification; it does not launch a test workload or prove that Podman actually applies every requested OCI setting.
+The report checks executable paths, seccomp JSON readability, rootless user-namespace mapping, user-namespace availability, subordinate UID/GID ranges, cgroup v2 CPU/memory/PID controllers, and Podman's reported rootless and cgroup-v2 configuration. Podman and runsc probes have a 10-second deadline and bounded captured output. A failed check exits non-zero. This is a host readiness report, not a security certification; it does not launch a test workload or prove that Podman actually applies every requested OCI setting.
 
 For an already-running container, resolve its cgroup directory through Podman inspect plus the host's procfs/mountinfo, then read kernel-maintained counters:
 
@@ -222,7 +222,7 @@ This reconciliation is a local synchronous safeguard. The durable execution regi
 
 ## Durable execution records and recovery
 
-The execution registry is separate from workflow task leases. It records a deterministic `harness-<24 lowercase hex>` container name and commits a `prepared` launch intent before the supervisor attempts to start Podman. State transitions are constrained to:
+The execution registry is separate from workflow task leases. Its database is a regular, non-symlink file owned by the runner account with mode 0600. It records a deterministic `harness-<24 lowercase hex>` container name, owner PID, owner process start time, and kernel boot ID, and commits a `prepared` launch intent before the supervisor attempts to start Podman. State transitions are constrained to:
 
 - `prepared → running`
 - `prepared/running → terminating`
@@ -236,7 +236,7 @@ The explicit recovery command is:
 cargo run -- runner recover .harness-arena/executions.sqlite /usr/bin/podman 2000
 ```
 
-Recovery reads only unresolved registry entries, validates each persisted container name against the Harness Arena naming scheme, checks existence, force-removes owned containers, verifies they are gone, and marks interrupted work failed. If the container is still present, Podman cannot be controlled, or absence cannot be confirmed, the record remains unresolved and the command exits non-zero. Unregistered containers are not enumerated or touched.
+Recovery first acquires an exclusive advisory lock on a private lock file, preventing concurrent sweepers; the kernel releases the lock automatically if the process exits or crashes. It reads only unresolved registry entries and checks whether the recorded owner is still the same process by comparing PID, process start time, and boot ID. A live owner, unknown legacy ownership, or unreadable process identity is fail-closed. For orphaned records, recovery validates the persisted container name, verifies both management and execution-digest labels, checks existence, removes only by immutable container ID, verifies absence, retries artifact cleanup, and then marks interrupted work failed. If ownership, Podman state, termination, or cleanup cannot be confirmed, the record remains unresolved and the command exits non-zero. Unregistered containers are not enumerated or touched.
 
 Recovery is currently an explicit bounded CLI operation, not a continuously running daemon or automatic startup hook. A host crash can therefore leave containers until the operator or service supervisor runs recovery. The recovery command intentionally does not infer success from a missing container: an interrupted execution has no trustworthy exit status or evidence. SQLite remains unsuitable as shared state across multiple Cloud Run instances; a future multi-host deployment needs a transactional shared database such as Cloud SQL/PostgreSQL.
 
