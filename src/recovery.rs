@@ -1,10 +1,23 @@
 use crate::execution_registry::{ExecutionRecord, ExecutionRegistry};
+use sha2::{Digest, Sha256};
 use std::{
+    io::Read,
     path::Path,
     process::{Command, Stdio},
     thread,
     time::{Duration, Instant},
 };
+
+const MANAGED_LABEL: &str = "io.harness-arena.managed";
+const EXECUTION_LABEL: &str = "io.harness-arena.execution-sha256";
+const MAX_INSPECT_OUTPUT: usize = 512;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ContainerIdentity {
+    id: String,
+    managed: String,
+    execution_digest: String,
+}
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct RecoveryReport {
@@ -14,8 +27,9 @@ pub struct RecoveryReport {
 }
 
 trait ContainerAdmin {
-    fn exists(&self, name: &str) -> Result<bool, String>;
-    fn force_remove(&self, name: &str) -> Result<(), String>;
+    fn exists(&self, locator: &str) -> Result<bool, String>;
+    fn inspect(&self, name: &str) -> Result<ContainerIdentity, String>;
+    fn force_remove(&self, immutable_id: &str) -> Result<(), String>;
 }
 
 struct PodmanCli {
@@ -35,9 +49,7 @@ impl PodmanCli {
         let started = Instant::now();
         loop {
             match child.try_wait() {
-                Ok(Some(status)) => {
-                    return Ok(status.code().unwrap_or(128));
-                }
+                Ok(Some(status)) => return Ok(status.code().unwrap_or(128)),
                 Ok(None) if started.elapsed() < self.timeout => {
                     thread::sleep(Duration::from_millis(10));
                 }
@@ -54,11 +66,57 @@ impl PodmanCli {
             }
         }
     }
+
+    fn run_capture(&self, args: &[&str]) -> Result<(i32, Vec<u8>), String> {
+        let mut child = Command::new(&self.executable)
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|error| format!("cannot start Podman inspect: {error}"))?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| "Podman inspect stdout is unavailable".to_string())?;
+        let reader = thread::spawn(move || {
+            let mut limited = stdout.take((MAX_INSPECT_OUTPUT + 1) as u64);
+            let mut bytes = Vec::new();
+            limited.read_to_end(&mut bytes).map(|_| bytes)
+        });
+        let started = Instant::now();
+        let status = loop {
+            match child.try_wait() {
+                Ok(Some(status)) => break status,
+                Ok(None) if started.elapsed() < self.timeout => {
+                    thread::sleep(Duration::from_millis(10));
+                }
+                Ok(None) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err("Podman inspect exceeded its deadline".into());
+                }
+                Err(error) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(format!("cannot supervise Podman inspect: {error}"));
+                }
+            }
+        };
+        let bytes = reader
+            .join()
+            .map_err(|_| "Podman inspect output reader panicked".to_string())?
+            .map_err(|error| format!("cannot read Podman inspect output: {error}"))?;
+        if bytes.len() > MAX_INSPECT_OUTPUT {
+            return Err("Podman inspect output exceeded its fixed bound".into());
+        }
+        Ok((status.code().unwrap_or(128), bytes))
+    }
 }
 
 impl ContainerAdmin for PodmanCli {
-    fn exists(&self, name: &str) -> Result<bool, String> {
-        match self.run(&["container", "exists", name])? {
+    fn exists(&self, locator: &str) -> Result<bool, String> {
+        match self.run(&["container", "exists", locator])? {
             0 => Ok(true),
             1 => Ok(false),
             code => Err(format!(
@@ -67,8 +125,30 @@ impl ContainerAdmin for PodmanCli {
         }
     }
 
-    fn force_remove(&self, name: &str) -> Result<(), String> {
-        let code = self.run(&["rm", "--force", name])?;
+    fn inspect(&self, name: &str) -> Result<ContainerIdentity, String> {
+        let template = format!(
+            "{{{{.Id}}}}|{{{{index .Config.Labels \"{MANAGED_LABEL}\"}}}}|{{{{index .Config.Labels \"{EXECUTION_LABEL}\"}}}}"
+        );
+        let (code, output) = self.run_capture(&["inspect", "--format", &template, name])?;
+        if code != 0 {
+            return Err(format!("Podman inspect returned status {code}"));
+        }
+        let output = String::from_utf8(output)
+            .map_err(|_| "Podman inspect returned non-UTF-8 identity data".to_string())?;
+        let mut fields = output.trim().split('|');
+        let identity = ContainerIdentity {
+            id: fields.next().unwrap_or_default().to_string(),
+            managed: fields.next().unwrap_or_default().to_string(),
+            execution_digest: fields.next().unwrap_or_default().to_string(),
+        };
+        if fields.next().is_some() {
+            return Err("Podman inspect returned malformed identity data".into());
+        }
+        Ok(identity)
+    }
+
+    fn force_remove(&self, immutable_id: &str) -> Result<(), String> {
+        let code = self.run(&["rm", "--force", immutable_id])?;
         if code == 0 {
             Ok(())
         } else {
@@ -77,24 +157,51 @@ impl ContainerAdmin for PodmanCli {
     }
 }
 
+fn expected_execution_digest(execution_id: &str) -> String {
+    Sha256::digest(execution_id.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+fn valid_immutable_id(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
 fn reconcile_record(
     admin: &impl ContainerAdmin,
     registry: &ExecutionRegistry,
     record: &ExecutionRecord,
 ) -> Result<bool, String> {
-    // Treat persisted container names as untrusted input. Never let a damaged
-    // registry turn recovery into an arbitrary Podman command argument.
+    // Revalidate persisted identifiers before invoking any container command.
     ExecutionRegistry::validate_identity(&record.execution_id, &record.container_name)?;
     let existed = admin.exists(&record.container_name)?;
     if existed {
-        admin.force_remove(&record.container_name)?;
-        if admin.exists(&record.container_name)? {
+        let identity = admin.inspect(&record.container_name)?;
+        if !valid_immutable_id(&identity.id) {
+            return Err("Podman returned an invalid immutable container ID".into());
+        }
+        if identity.managed != "true"
+            || identity.execution_digest != expected_execution_digest(&record.execution_id)
+        {
+            return Err(
+                "container ownership labels do not match this execution; refusing removal".into(),
+            );
+        }
+
+        // Remove by immutable container ID, not by the reusable name. This
+        // narrows the name-replacement race between inspect and rm.
+        admin.force_remove(&identity.id)?;
+        if admin.exists(&identity.id)? {
             return Err("container still exists after force-removal".into());
         }
     }
 
     let reason = if existed {
-        "startup recovery force-removed an unresolved container"
+        "startup recovery removed an identity-verified orphan container"
     } else {
         "startup recovery found no container for the persisted launch intent"
     };
@@ -103,7 +210,7 @@ fn reconcile_record(
 }
 
 /// Reconcile only containers named by unresolved records in the local durable
-/// registry. Unknown containers are never enumerated or removed.
+/// registry. Ownership labels and execution identity are verified before removal.
 pub fn recover_unresolved(
     podman_binary: &Path,
     registry: &ExecutionRegistry,
@@ -144,9 +251,8 @@ fn recover_with_admin(
 mod tests {
     use super::*;
     use crate::execution_registry::ExecutionState;
-    use sha2::{Digest, Sha256};
     use std::{
-        collections::HashSet,
+        collections::HashMap,
         sync::{
             atomic::{AtomicUsize, Ordering},
             Mutex,
@@ -155,18 +261,38 @@ mod tests {
 
     #[derive(Default)]
     struct FakeAdmin {
-        existing: Mutex<HashSet<String>>,
+        existing: Mutex<HashMap<String, ContainerIdentity>>,
         removed: Mutex<Vec<String>>,
     }
 
     impl ContainerAdmin for FakeAdmin {
-        fn exists(&self, name: &str) -> Result<bool, String> {
-            Ok(self.existing.lock().unwrap().contains(name))
+        fn exists(&self, locator: &str) -> Result<bool, String> {
+            Ok(self.existing.lock().unwrap().contains_key(locator)
+                || self
+                    .existing
+                    .lock()
+                    .unwrap()
+                    .values()
+                    .any(|identity| identity.id == locator))
         }
 
-        fn force_remove(&self, name: &str) -> Result<(), String> {
-            self.existing.lock().unwrap().remove(name);
-            self.removed.lock().unwrap().push(name.to_string());
+        fn inspect(&self, name: &str) -> Result<ContainerIdentity, String> {
+            self.existing
+                .lock()
+                .unwrap()
+                .get(name)
+                .cloned()
+                .ok_or_else(|| "container disappeared before inspect".to_string())
+        }
+
+        fn force_remove(&self, immutable_id: &str) -> Result<(), String> {
+            let mut existing = self.existing.lock().unwrap();
+            let name = existing
+                .iter()
+                .find_map(|(name, identity)| (identity.id == immutable_id).then(|| name.clone()))
+                .ok_or_else(|| "immutable ID not found".to_string())?;
+            existing.remove(&name);
+            self.removed.lock().unwrap().push(immutable_id.to_string());
             Ok(())
         }
     }
@@ -194,28 +320,51 @@ mod tests {
         )
     }
 
+    fn identity(execution_id: &str, suffix: char) -> ContainerIdentity {
+        ContainerIdentity {
+            id: suffix.to_string().repeat(64),
+            managed: "true".into(),
+            execution_digest: expected_execution_digest(execution_id),
+        }
+    }
+
     #[test]
-    fn removes_only_registry_owned_unresolved_containers() {
+    fn removes_only_registered_containers_with_matching_ownership_labels() {
         let registry = registry();
         let container_a = container_name("a");
         registry.register_launch("a", &container_a).unwrap();
         registry.mark_running("a").unwrap();
         let container_b = container_name("b");
         registry.register_launch("b", &container_b).unwrap();
+
         let admin = FakeAdmin::default();
-        admin.existing.lock().unwrap().insert(container_a.clone());
         admin
             .existing
             .lock()
             .unwrap()
-            .insert("unowned-container".into());
+            .insert(container_a.clone(), identity("a", 'a'));
+        admin.existing.lock().unwrap().insert(
+            "unowned-container".into(),
+            ContainerIdentity {
+                id: "f".repeat(64),
+                managed: "false".into(),
+                execution_digest: "0".repeat(64),
+            },
+        );
 
         let report = recover_with_admin(&admin, &registry).unwrap();
         assert_eq!(report.reconciled, 1);
         assert_eq!(report.already_absent, 1);
         assert!(report.unresolved.is_empty());
-        assert_eq!(admin.removed.lock().unwrap().as_slice(), &[container_a]);
-        assert!(admin.existing.lock().unwrap().contains("unowned-container"));
+        assert_eq!(
+            admin.removed.lock().unwrap().as_slice(),
+            &["a".repeat(64)]
+        );
+        assert!(admin
+            .existing
+            .lock()
+            .unwrap()
+            .contains_key("unowned-container"));
         assert!(registry.unresolved().unwrap().is_empty());
         assert_eq!(
             registry.get("a").unwrap().unwrap().state,
@@ -224,11 +373,33 @@ mod tests {
     }
 
     #[test]
+    fn refuses_to_remove_container_with_mismatched_execution_label() {
+        let registry = registry();
+        let name = container_name("mismatch");
+        registry.register_launch("mismatch", &name).unwrap();
+        let admin = FakeAdmin::default();
+        admin
+            .existing
+            .lock()
+            .unwrap()
+            .insert(name, identity("another-execution", 'b'));
+
+        let report = recover_with_admin(&admin, &registry).unwrap();
+        assert_eq!(report.unresolved.len(), 1);
+        assert!(admin.removed.lock().unwrap().is_empty());
+        assert_eq!(registry.unresolved().unwrap().len(), 1);
+    }
+
+    #[test]
     fn leaves_record_unresolved_when_container_remains() {
-        struct StubbornAdmin;
+        struct StubbornAdmin(ContainerIdentity);
         impl ContainerAdmin for StubbornAdmin {
-            fn exists(&self, _: &str) -> Result<bool, String> {
-                Ok(true)
+            fn exists(&self, locator: &str) -> Result<bool, String> {
+                Ok(locator == "harness-aaaaaaaaaaaaaaaaaaaaaaaa"
+                    || locator == self.0.id)
+            }
+            fn inspect(&self, _: &str) -> Result<ContainerIdentity, String> {
+                Ok(self.0.clone())
             }
             fn force_remove(&self, _: &str) -> Result<(), String> {
                 Ok(())
@@ -236,10 +407,10 @@ mod tests {
         }
 
         let registry = registry();
-        registry
-            .register_launch("stuck", &container_name("stuck"))
-            .unwrap();
-        let report = recover_with_admin(&StubbornAdmin, &registry).unwrap();
+        let name = container_name("stuck");
+        registry.register_launch("stuck", &name).unwrap();
+        let admin = StubbornAdmin(identity("stuck", 'c'));
+        let report = recover_with_admin(&admin, &registry).unwrap();
         assert_eq!(report.unresolved.len(), 1);
         assert_eq!(registry.unresolved().unwrap().len(), 1);
     }
