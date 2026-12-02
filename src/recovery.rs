@@ -407,6 +407,70 @@ mod tests {
     }
 
     #[test]
+    fn recovery_cleans_staged_artifacts_before_terminalizing() {
+        let registry = registry();
+        let name = container_name("with-artifacts");
+        registry
+            .register_launch("with-artifacts", &name)
+            .unwrap();
+        let staging = std::env::temp_dir().join(format!(
+            "harness-recovery-artifacts-{}-{}",
+            std::process::id(),
+            NEXT_ID.fetch_add(1, Ordering::Relaxed)
+        ));
+        let execution_dir = staging.join(expected_execution_digest("with-artifacts"));
+        std::fs::create_dir_all(&execution_dir).unwrap();
+        std::fs::write(execution_dir.join("input.blob"), b"staged").unwrap();
+
+        let report = recover_with_admin_and_cleanup(
+            &FakeAdmin::default(),
+            &registry,
+            Some(&staging),
+        )
+        .unwrap();
+        assert_eq!(report.already_absent, 1);
+        assert!(report.unresolved.is_empty());
+        assert!(!execution_dir.exists());
+        assert!(registry.unresolved().unwrap().is_empty());
+        std::fs::remove_dir_all(staging).unwrap();
+    }
+
+    #[test]
+    fn recovery_keeps_record_unresolved_when_artifact_cleanup_fails() {
+        let registry = registry();
+        let name = container_name("cleanup-retry");
+        registry.register_launch("cleanup-retry", &name).unwrap();
+        let staging = std::env::temp_dir().join(format!(
+            "harness-recovery-missing-root-{}-{}",
+            std::process::id(),
+            NEXT_ID.fetch_add(1, Ordering::Relaxed)
+        ));
+
+        let first = recover_with_admin_and_cleanup(
+            &FakeAdmin::default(),
+            &registry,
+            Some(&staging),
+        )
+        .unwrap();
+        assert_eq!(first.unresolved.len(), 1);
+        assert_eq!(registry.unresolved().unwrap().len(), 1);
+
+        let execution_dir = staging.join(expected_execution_digest("cleanup-retry"));
+        std::fs::create_dir_all(&execution_dir).unwrap();
+        std::fs::write(execution_dir.join("input.blob"), b"staged").unwrap();
+        let second = recover_with_admin_and_cleanup(
+            &FakeAdmin::default(),
+            &registry,
+            Some(&staging),
+        )
+        .unwrap();
+        assert_eq!(second.already_absent, 1);
+        assert!(second.unresolved.is_empty());
+        assert!(!execution_dir.exists());
+        std::fs::remove_dir_all(staging).unwrap();
+    }
+
+    #[test]
     fn leaves_record_unresolved_when_container_remains() {
         struct StubbornAdmin {
             name: String,
