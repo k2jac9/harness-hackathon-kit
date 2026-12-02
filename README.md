@@ -14,7 +14,7 @@ cd harness-hackathon-kit
 bash scripts/verify.sh
 ```
 
-Run the first Harness Arena example with `cargo run -- validate examples/challenges/hello-rust.json` and `cargo run -- score examples/challenges/hello-rust.json examples/results/sample-run.json`. See [docs/HARNESS_ARENA.md](docs/HARNESS_ARENA.md) for the evaluation contract. Validate the example multi-agent workflow with `cargo run -- workflow validate examples/workflows/feature-delivery.json`. Use `workflow claim`, `workflow complete`, and `workflow replay` for a local JSONL log, or the `workflow db-*` commands for transactional SQLite-backed coordination with atomic claims, five-minute leases, heartbeats, and expired-worker recovery. See [docs/MULTI_AGENT_COORDINATION.md](docs/MULTI_AGENT_COORDINATION.md) for commands and the coordination safety model. Validate a digest-pinned execution contract with `cargo run -- runner validate examples/execution/spec.json`; this checks the request only and does not execute it. Render a redacted Podman + gVisor launch plan with `cargo run -- runner plan examples/execution/no-input-spec.json /usr/bin/podman /usr/bin/runsc /etc/harness-arena/seccomp.json`; this is a plan only, not execution or host attestation. For artifact-bearing specs, use `cargo run -- runner stage-plan examples/execution/with-input-spec.json examples/artifacts /var/lib/harness/staging /usr/bin/podman /usr/bin/runsc /etc/harness-arena/seccomp.json`; inputs are resolved beneath the trusted root, SHA-256 verified, copied to a private staging directory, and mounted read-only. The command still does not execute workloads. The execution backend interface fails closed unless the backend advertises every required isolation capability, including read-only rootfs, non-root execution, seccomp, dropped capabilities, no host mounts, and PID/user namespaces. No production sandbox backend is included yet. The provider-neutral worker adapter can be exercised with `cargo run -- adapter mock examples/protocol/worker-request.json`. The worker contract can be validated with `cargo run -- protocol validate-request examples/protocol/worker-request.json` and `cargo run -- protocol validate-response examples/protocol/worker-request.json examples/protocol/worker-response.json`.
+Run the first Harness Arena example with `cargo run -- validate examples/challenges/hello-rust.json` and `cargo run -- score examples/challenges/hello-rust.json examples/results/sample-run.json`. See [docs/HARNESS_ARENA.md](docs/HARNESS_ARENA.md) for the evaluation contract. Validate the example multi-agent workflow with `cargo run -- workflow validate examples/workflows/feature-delivery.json`. Use `workflow claim`, `workflow complete`, and `workflow replay` for a local JSONL log, or the `workflow db-*` commands for transactional SQLite-backed coordination with atomic claims, five-minute leases, heartbeats, and expired-worker recovery. See [docs/MULTI_AGENT_COORDINATION.md](docs/MULTI_AGENT_COORDINATION.md) for commands and the coordination safety model. Validate a digest-pinned execution contract with `cargo run -- runner validate examples/execution/spec.json`; this checks the request only and does not execute it. Render a redacted Podman + gVisor launch plan with `cargo run -- runner plan examples/execution/no-input-spec.json /usr/bin/podman /usr/bin/runsc /etc/harness-arena/seccomp.json`; this is a plan only, not execution or host attestation. For artifact-bearing specs, use `cargo run -- runner stage-plan examples/execution/with-input-spec.json examples/artifacts /var/lib/harness/staging /usr/bin/podman /usr/bin/runsc /etc/harness-arena/seccomp.json`; inputs are resolved beneath the trusted root, SHA-256 verified, copied to a private staging directory, and mounted read-only. The command still does not execute workloads. The execution backend interface fails closed unless the backend advertises every required isolation capability, including read-only rootfs, non-root execution, seccomp, dropped capabilities, no host mounts, and PID/user namespaces. An experimental local Podman + gVisor backend is now wired behind an explicit environment-variable opt-in; it requires host preflight and a pre-pulled digest-pinned image. It is not a production security certification and must not be used for untrusted workloads before compatible-host integration and adversarial testing. The provider-neutral worker adapter can be exercised with `cargo run -- adapter mock examples/protocol/worker-request.json`. The worker contract can be validated with `cargo run -- protocol validate-request examples/protocol/worker-request.json` and `cargo run -- protocol validate-response examples/protocol/worker-request.json examples/protocol/worker-response.json`.
 
 Start from the task brief in [templates/TASK_BRIEF.md](templates/TASK_BRIEF.md). Keep the implementation small, make requirements testable, and run verification after every meaningful change.
 
@@ -31,10 +31,13 @@ Start from the task brief in [templates/TASK_BRIEF.md](templates/TASK_BRIEF.md).
 - `src/sqlite_store.rs`: transactional SQLite event store with atomic multi-process claims.
 - `src/worker_protocol.rs`: versioned provider-neutral worker request, response, artifact, and evidence contracts.
 - `src/worker_adapter.rs`: provider adapter trait, validated dispatch boundary, structured errors, and deterministic mock adapter.
-- `src/execution_runner.rs`: digest-pinned execution contract, isolation capability gate, measurement checks, and fail-closed unavailable backend.
+- `src/execution_runner.rs`: digest-pinned execution contract, isolation capability gate, measurement checks, and fail-closed validation.
+- `src/execution_registry.rs`: durable local SQLite execution journal and constrained lifecycle state transitions.
+- `src/recovery.rs`: bounded orphan recovery that verifies Harness Arena ownership labels and removes by immutable container ID.
+- `src/podman_backend.rs`: explicitly opt-in local Podman + gVisor backend; experimental, not production-certified.
 - `src/artifact_staging.rs`: trusted-root artifact resolution, SHA-256 verification, bounded staging, and read-only copies.
 - `src/podman_runsc.rs`: hardened Podman + gVisor launch-plan builder with explicit container names.
-- `src/output_capture.rs` and `src/process_supervisor.rs`: bounded concurrent output capture and deadline/overflow supervision; not yet wired to a production backend.
+- `src/output_capture.rs` and `src/process_supervisor.rs`: bounded concurrent output capture, deadline/overflow supervision, ownership-verified termination, result conversion, and registry-backed finalization.
 - `src/cgroup_v2.rs` and `src/cgroup_discovery.rs`: strict kernel cgroup v2 snapshots and Podman container-to-cgroup resolution.
 - `src/process_supervisor.rs`: bounded process output, deadline/output enforcement, live cgroup sampling, container lifecycle reconciliation, and conversion into execution results.
 - `src/host_preflight.rs`: non-executing Linux host readiness checks for rootless Podman, gVisor, seccomp, user namespaces, subordinate IDs and cgroup v2.
@@ -67,3 +70,40 @@ cargo run -- runner recover .harness-arena/executions.sqlite /usr/bin/podman 200
 Recovery considers only container names present in unresolved registry records, force-removes those containers, verifies absence, and records a failed terminal outcome because the original exit status cannot be trusted after interruption. Missing containers are reconciled as failed launch intents. Containers not present in the registry are never enumerated or removed. The command reports records it could not safely reconcile and exits non-zero in that case.
 
 This is an operator-invoked recovery primitive, not yet an automatically supervised daemon. The real Podman + gVisor execution path remains disabled pending compatible-host integration tests and end-to-end security verification.
+
+
+## Experimental local sandbox execution
+
+The local execution path is available for controlled host testing, but it is deliberately disabled unless the operator sets `HARNESS_ARENA_ENABLE_EXPERIMENTAL_RUNNER=1`. It runs host preflight, refuses to pull missing images, stages and hashes `artifact://` inputs, persists launch intent before starting Podman, verifies the container ownership labels before termination, and cleans staged inputs only after termination is confirmed.
+
+Example command (use real absolute paths and a locally pre-pulled digest-pinned image in the execution spec):
+
+```bash
+HARNESS_ARENA_ENABLE_EXPERIMENTAL_RUNNER=1 cargo run -- runner execute \
+  examples/execution/no-input-spec.json \
+  examples/artifacts \
+  /var/lib/harness/staging \
+  /usr/bin/podman \
+  /usr/bin/runsc \
+  /etc/harness-arena/seccomp.json \
+  .harness-arena/executions.sqlite
+```
+
+For recovery after an interrupted run, include the same staging root so the bounded recovery pass can retry artifact cleanup:
+
+```bash
+cargo run -- runner recover \
+  .harness-arena/executions.sqlite \
+  /usr/bin/podman \
+  2000 \
+  /var/lib/harness/staging
+```
+
+The manual integration smoke test requires Linux, rootless Podman, gVisor, a seccomp profile, subordinate UID/GID ranges, cgroup v2, and a pre-pulled digest-pinned image containing `/bin/true`:
+
+```bash
+TEST_IMAGE='registry.example/test@sha256:<64-lowercase-hex-digest>' \
+  bash scripts/integration-podman-runsc.sh
+```
+
+This backend is experimental. A passing host preflight and green CI tests are not a security attestation. Real Podman + gVisor integration, escape/resource-exhaustion/network/filesystem adversarial tests, a supervised startup recovery daemon, and independent review remain release gates. The registry is local SQLite and must not be shared by multi-host Cloud Run workers; a hosted deployment needs transactional shared state (for example Cloud SQL/PostgreSQL) and managed artifact storage.
