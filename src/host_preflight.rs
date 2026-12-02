@@ -47,7 +47,8 @@ pub fn run(podman: &Path, runsc: &Path, seccomp: &Path) -> Report {
         .next()
         .and_then(parse_map)
         .is_some_and(|(inside, outside, len)| {
-            inside == 0 && ((outside == 0 && len >= u32::MAX as u64) || len > 0)
+            inside == 0
+                && ((outside == 0 && len >= u32::MAX as u64) || (outside != 0 && len > 0))
         });
     checks.push(Check {
         name: "User namespace mapping",
