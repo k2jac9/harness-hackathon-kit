@@ -32,23 +32,29 @@ pub struct SupervisedProcessResult {
 impl SupervisedProcessResult {
     /// Convert the process and kernel observations into the stable execution
     /// result contract. Missing cgroup data remains None, never a fabricated 0.
-    pub fn into_execution_result(self, execution_id: String) -> Result<ExecutionResult, RunnerError> {
+    pub fn into_execution_result(
+        self,
+        execution_id: String,
+    ) -> Result<ExecutionResult, RunnerError> {
         if !self.container_termination_confirmed {
             return Err(RunnerError::Backend(
                 "cannot finalize execution while container termination is unresolved".into(),
             ));
         }
-        let output_bytes = self.stdout.observed_bytes.saturating_add(self.stderr.observed_bytes);
+        let output_bytes = self
+            .stdout
+            .observed_bytes
+            .saturating_add(self.stderr.observed_bytes);
         let snapshot = self.cgroup_snapshot;
-        let memory_limit_exceeded = snapshot.as_ref().is_some_and(|sample| {
-            sample.memory_limit_events > 0 || sample.oom_kill_events > 0
-        });
+        let memory_limit_exceeded = snapshot
+            .as_ref()
+            .is_some_and(|sample| sample.memory_limit_events > 0 || sample.oom_kill_events > 0);
         let measurements = ExecutionMeasurements {
             wall_time_ms: self.wall_time_ms,
             peak_memory_bytes: snapshot.as_ref().map(|sample| sample.memory_peak_bytes),
-            process_count: snapshot.as_ref().map(|sample| {
-                sample.process_count_peak.min(u32::MAX as u64) as u32
-            }),
+            process_count: snapshot
+                .as_ref()
+                .map(|sample| sample.process_count_peak.min(u32::MAX as u64) as u32),
             cpu_usage_usec: snapshot.as_ref().map(|sample| sample.cpu_usage_usec),
             oom_kill_events: snapshot.as_ref().map(|sample| sample.oom_kill_events),
             output_bytes,
@@ -311,8 +317,14 @@ mod tests {
     fn converts_supervised_output_and_kernel_metrics_into_execution_result() {
         let result = SupervisedProcessResult {
             exit_code: Some(3),
-            stdout: CapturedStream { bytes: b"out".to_vec(), observed_bytes: 5 },
-            stderr: CapturedStream { bytes: b"err".to_vec(), observed_bytes: 7 },
+            stdout: CapturedStream {
+                bytes: b"out".to_vec(),
+                observed_bytes: 5,
+            },
+            stderr: CapturedStream {
+                bytes: b"err".to_vec(),
+                observed_bytes: 7,
+            },
             wall_time_ms: 321,
             timed_out: false,
             output_limit_exceeded: false,
@@ -344,8 +356,14 @@ mod tests {
     fn preserves_missing_cgroup_metrics_as_unavailable() {
         let result = SupervisedProcessResult {
             exit_code: Some(0),
-            stdout: CapturedStream { bytes: vec![], observed_bytes: 0 },
-            stderr: CapturedStream { bytes: vec![], observed_bytes: 0 },
+            stdout: CapturedStream {
+                bytes: vec![],
+                observed_bytes: 0,
+            },
+            stderr: CapturedStream {
+                bytes: vec![],
+                observed_bytes: 0,
+            },
             wall_time_ms: 10,
             timed_out: false,
             output_limit_exceeded: false,
