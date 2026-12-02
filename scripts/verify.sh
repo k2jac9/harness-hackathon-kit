@@ -13,7 +13,7 @@ echo "==> Formatting"
 cargo fmt --all -- --check
 
 echo "==> Shell syntax"
-bash -n scripts/verify.sh scripts/integration-podman-runsc.sh
+bash -n scripts/verify.sh scripts/integration-podman-runsc.sh scripts/configure-branch-protection.sh
 
 echo "==> Clippy"
 cargo clippy --all-targets --all-features -- -D warnings
