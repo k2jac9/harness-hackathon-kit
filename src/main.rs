@@ -10,6 +10,8 @@ mod host_preflight;
 mod execution_registry;
 #[allow(dead_code)]
 mod output_capture;
+#[allow(dead_code)]
+mod recovery;
 mod podman_runsc;
 #[allow(dead_code)]
 mod process_supervisor;
