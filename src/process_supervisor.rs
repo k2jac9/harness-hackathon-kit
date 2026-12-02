@@ -284,10 +284,7 @@ struct InspectedContainer {
 
 const MAX_PODMAN_INSPECT_BYTES: usize = 512;
 
-fn run_podman_bounded(
-    plan: &PodmanRunscPlan,
-    args: &[&str],
-) -> Result<(i32, Vec<u8>), String> {
+fn run_podman_bounded(plan: &PodmanRunscPlan, args: &[&str]) -> Result<(i32, Vec<u8>), String> {
     let mut child = Command::new(&plan.executable)
         .args(args)
         .envs(plan.environment.iter().cloned())
@@ -318,7 +315,9 @@ fn run_podman_bounded(
             Err(error) => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(format!("cannot supervise Podman lifecycle command: {error}"));
+                return Err(format!(
+                    "cannot supervise Podman lifecycle command: {error}"
+                ));
             }
         }
     };
@@ -375,11 +374,12 @@ fn inspect_container(
     locator: &str,
 ) -> Result<Option<InspectedContainer>, String> {
     let template = "{{.Id}}|{{.State.Running}}|{{index .Config.Labels \"io.harness-arena.managed\"}}|{{index .Config.Labels \"io.harness-arena.execution-sha256\"}}";
-    let (code, output) =
-        run_podman_bounded(plan, &["inspect", "--format", template, locator])?;
+    let (code, output) = run_podman_bounded(plan, &["inspect", "--format", template, locator])?;
     if code != 0 {
         return if container_exists(plan, locator)? {
-            Err(format!("Podman inspect returned status {code} for an existing container"))
+            Err(format!(
+                "Podman inspect returned status {code} for an existing container"
+            ))
         } else {
             Ok(None)
         };
@@ -418,16 +418,10 @@ fn terminate_container(plan: &PodmanRunscPlan) -> bool {
     }
 }
 
-fn terminate_inspected_container(
-    plan: &PodmanRunscPlan,
-    identity: &InspectedContainer,
-) -> bool {
+fn terminate_inspected_container(plan: &PodmanRunscPlan, identity: &InspectedContainer) -> bool {
     // Kill and subsequent inspections use the immutable container ID. The
     // original reusable name is never used after its labels are verified.
-    let _ = run_podman_bounded(
-        plan,
-        &["kill", "--time", "1", &identity.immutable_id],
-    );
+    let _ = run_podman_bounded(plan, &["kill", "--time", "1", &identity.immutable_id]);
     let deadline = Instant::now() + Duration::from_secs(3);
     loop {
         match inspect_container(plan, &identity.immutable_id) {
