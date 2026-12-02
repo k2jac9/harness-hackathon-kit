@@ -128,7 +128,7 @@ pub fn execute(
                     ));
                 }
                 break status;
-            },
+            }
             Ok(None) => {}
             Err(error) => {
                 termination_confirmed = terminate_container(plan);
@@ -221,11 +221,13 @@ fn reconcile_after_client_exit(plan: &PodmanRunscPlan) -> bool {
         .stdin(Stdio::null())
         .output();
     match inspect {
-        Ok(result) if result.status.success() => match String::from_utf8_lossy(&result.stdout).trim() {
-            "false" => true,
-            "true" => terminate_container(plan),
-            _ => false,
-        },
+        Ok(result) if result.status.success() => {
+            match String::from_utf8_lossy(&result.stdout).trim() {
+                "false" => true,
+                "true" => terminate_container(plan),
+                _ => false,
+            }
+        }
         Ok(result) => {
             let error = String::from_utf8_lossy(&result.stderr).to_ascii_lowercase();
             error.contains("no such container")
@@ -381,8 +383,14 @@ mod tests {
     fn refuses_to_finalize_execution_when_container_cleanup_is_unresolved() {
         let result = SupervisedProcessResult {
             exit_code: None,
-            stdout: CapturedStream { bytes: vec![], observed_bytes: 0 },
-            stderr: CapturedStream { bytes: vec![], observed_bytes: 0 },
+            stdout: CapturedStream {
+                bytes: vec![],
+                observed_bytes: 0,
+            },
+            stderr: CapturedStream {
+                bytes: vec![],
+                observed_bytes: 0,
+            },
             wall_time_ms: 10,
             timed_out: true,
             output_limit_exceeded: false,
