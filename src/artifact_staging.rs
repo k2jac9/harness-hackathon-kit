@@ -34,8 +34,24 @@ pub fn stage_inputs(
             "artifact source root must be a directory".into(),
         ));
     }
-    fs::create_dir_all(staging_root)
-        .map_err(|e| RunnerError::Backend(format!("cannot create staging root: {e}")))?;
+    match fs::symlink_metadata(staging_root) {
+        Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
+            return Err(RunnerError::InvalidSpec(
+                "artifact staging root must be a real directory, not a symlink".into(),
+            ));
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            fs::create_dir_all(staging_root).map_err(|e| {
+                RunnerError::Backend(format!("cannot create staging root: {e}"))
+            })?;
+        }
+        Err(error) => {
+            return Err(RunnerError::Backend(format!(
+                "cannot inspect staging root: {error}"
+            )))
+        }
+    }
     let staging_root = staging_root
         .canonicalize()
         .map_err(|e| RunnerError::Backend(format!("cannot resolve staging root: {e}")))?;
@@ -46,17 +62,33 @@ pub fn stage_inputs(
     }
 
     let execution_dir = staging_root.join(execution_key(&spec.execution_id));
-    fs::create_dir_all(&execution_dir).map_err(|e| {
-        RunnerError::Backend(format!("cannot create execution staging directory: {e}"))
-    })?;
-    let execution_dir = execution_dir.canonicalize().map_err(|e| {
+    match fs::symlink_metadata(&execution_dir) {
+        Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
+            return Err(RunnerError::InvalidSpec(
+                "execution staging path must be a real directory, not a symlink".into(),
+            ));
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            fs::create_dir(&execution_dir).map_err(|e| {
+                RunnerError::Backend(format!("cannot create execution staging directory: {e}"))
+            })?;
+        }
+        Err(error) => {
+            return Err(RunnerError::Backend(format!(
+                "cannot inspect execution staging directory: {error}"
+            )))
+        }
+    }
+    let canonical_execution_dir = execution_dir.canonicalize().map_err(|e| {
         RunnerError::Backend(format!("cannot resolve execution staging directory: {e}"))
     })?;
-    if !execution_dir.starts_with(&staging_root) {
+    if canonical_execution_dir != execution_dir || !canonical_execution_dir.starts_with(&staging_root) {
         return Err(RunnerError::InvalidSpec(
             "staging directory escaped the trusted staging root".into(),
         ));
     }
+    let execution_dir = canonical_execution_dir;
     #[cfg(unix)]
     fs::set_permissions(&execution_dir, fs::Permissions::from_mode(0o700))
         .map_err(|e| RunnerError::Backend(format!("cannot secure staging directory: {e}")))?;
@@ -413,6 +445,30 @@ mod tests {
 
         assert!(cleanup_execution(&staging, "artifact-test").is_err());
         assert_eq!(fs::read(outside.join("keep.txt")).unwrap(), b"keep");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn refuses_symlinked_staging_roots_and_execution_directories() {
+        let root = temp_root();
+        let source = root.join("source");
+        let staging = root.join("staging");
+        let outside = root.join("outside");
+        fs::create_dir_all(&source).unwrap();
+        fs::create_dir_all(&staging).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+
+        let staging_link = root.join("staging-link");
+        std::os::unix::fs::symlink(&staging, &staging_link).unwrap();
+        let mut execution = spec();
+        execution.inputs.clear();
+        assert!(stage_inputs(&execution, &source, &staging_link).is_err());
+
+        let execution_dir = staging.join(execution_key(&execution.execution_id));
+        std::os::unix::fs::symlink(&outside, &execution_dir).unwrap();
+        assert!(stage_inputs(&execution, &source, &staging).is_err());
+        assert!(fs::read_dir(&outside).unwrap().next().is_none());
         fs::remove_dir_all(root).unwrap();
     }
 
