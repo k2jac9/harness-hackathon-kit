@@ -501,7 +501,15 @@ fn run() -> Result<(), String> {
                 "backend": "rootless-podman+gvisor-runsc",
                 "executable": plan.executable,
                 "args": plan.redacted_args(),
-                "environment_keys": plan.environment.iter().map(|(key, _)| key).collect::<Vec<_>>(),
+                "environment_keys": plan
+                    .args
+                    .iter()
+                    .filter_map(|argument| {
+                        argument
+                            .strip_prefix("--env=")
+                            .and_then(|entry| entry.split_once('=').map(|(key, _)| key))
+                    })
+                    .collect::<Vec<_>>(),
                 "execution_performed": false,
                 "note": "Review this launch plan; this command does not execute a workload or attest host isolation."
             });
@@ -528,7 +536,15 @@ fn run() -> Result<(), String> {
                 "backend": "rootless-podman+gvisor-runsc",
                 "executable": plan.executable,
                 "args": plan.redacted_args(),
-                "environment_keys": plan.environment.iter().map(|(key, _)| key).collect::<Vec<_>>(),
+                "environment_keys": plan
+                    .args
+                    .iter()
+                    .filter_map(|argument| {
+                        argument
+                            .strip_prefix("--env=")
+                            .and_then(|entry| entry.split_once('=').map(|(key, _)| key))
+                    })
+                    .collect::<Vec<_>>(),
                 "staged_inputs": staged.iter().map(|input| serde_json::json!({
                     "target": input.target,
                     "sha256": input.sha256,
