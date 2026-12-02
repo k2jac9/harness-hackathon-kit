@@ -2,29 +2,37 @@ use crate::artifact_staging::StagedInput;
 use crate::execution_registry::ExecutionRegistry;
 use crate::execution_runner::{ExecutionSpec, RunnerError};
 use sha2::{Digest, Sha256};
-use std::{fmt, path::Path, process::Command};
+use std::{collections::BTreeMap, env, fmt, path::Path, process::Command};
 
 /// Prevent ambient environment variables from redirecting an explicitly local
 /// Podman invocation or loading user-selected configuration into the runner.
 pub fn sanitize_podman_command(command: &mut Command) {
-    for key in [
-        "CONTAINER_HOST",
-        "CONTAINER_CONNECTION",
-        "DOCKER_HOST",
-        "CONTAINERS_CONF",
-        "CONTAINERS_CONF_OVERRIDE",
-        "CONTAINERS_STORAGE_CONF",
-        "REGISTRY_AUTH_FILE",
-        "CONTAINER_SSHKEY",
-        "HTTP_PROXY",
-        "HTTPS_PROXY",
-        "ALL_PROXY",
-        "NO_PROXY",
-        "LD_PRELOAD",
-        "LD_LIBRARY_PATH",
-    ] {
-        command.env_remove(key);
-    }
+    const ALLOWED_HOST_ENV: &[&str] = &[
+        "HOME",
+        "USER",
+        "LOGNAME",
+        "XDG_CONFIG_HOME",
+        "XDG_DATA_HOME",
+        "XDG_CACHE_HOME",
+        "XDG_RUNTIME_DIR",
+        "DBUS_SESSION_BUS_ADDRESS",
+        "LANG",
+        "LC_ALL",
+        "TZ",
+    ];
+
+    let host_environment: BTreeMap<_, _> = ALLOWED_HOST_ENV
+        .iter()
+        .filter_map(|key| env::var_os(key).map(|value| (*key, value)))
+        .collect();
+
+    command.env_clear();
+    command.env(
+        "PATH",
+        "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+    );
+    command.env("TMPDIR", "/tmp");
+    command.envs(host_environment);
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -284,6 +292,20 @@ mod tests {
             .iter()
             .any(|arg| arg == &format!("--name={}", plan.container_name)));
         assert_eq!(plan.args.last().unwrap(), "--suite");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sanitize_clears_arbitrary_ambient_host_variables() {
+        let mut command = Command::new("/bin/sh");
+        command
+            .arg("-c")
+            .arg(r#"printf '%s' "${HARNESS_ARENA_UNTRUSTED_TEST_ENV-unset}""#);
+        command.env("HARNESS_ARENA_UNTRUSTED_TEST_ENV", "ambient-secret");
+        sanitize_podman_command(&mut command);
+        let output = command.output().unwrap();
+        assert!(output.status.success());
+        assert_eq!(output.stdout, b"unset");
     }
 
     #[cfg(unix)]
