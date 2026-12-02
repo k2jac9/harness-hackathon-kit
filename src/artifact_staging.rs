@@ -5,6 +5,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Write},
+    os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::{Component, Path, PathBuf},
 };
 
@@ -26,6 +27,13 @@ pub fn stage_inputs(
     staging_root: &Path,
 ) -> Result<Vec<StagedInput>, RunnerError> {
     crate::execution_runner::validate_spec(spec)?;
+    let source_metadata = fs::symlink_metadata(source_root)
+        .map_err(|e| RunnerError::Backend(format!("cannot inspect artifact source root: {e}")))?;
+    if source_metadata.file_type().is_symlink() || !source_metadata.is_dir() {
+        return Err(RunnerError::InvalidSpec(
+            "artifact source root must be a real directory, not a symlink".into(),
+        ));
+    }
     let source_root = source_root
         .canonicalize()
         .map_err(|e| RunnerError::Backend(format!("cannot resolve artifact source root: {e}")))?;
@@ -59,6 +67,15 @@ pub fn stage_inputs(
             "artifact staging root must be a directory".into(),
         ));
     }
+    let staging_metadata = fs::metadata(&staging_root)
+        .map_err(|e| RunnerError::Backend(format!("cannot inspect canonical staging root: {e}")))?;
+    if staging_metadata.uid() != unsafe { libc::geteuid() } {
+        return Err(RunnerError::InvalidSpec(
+            "artifact staging root must be owned by the runner user".into(),
+        ));
+    }
+    fs::set_permissions(&staging_root, fs::Permissions::from_mode(0o700))
+        .map_err(|e| RunnerError::Backend(format!("cannot secure staging root: {e}")))?;
 
     let execution_dir = staging_root.join(execution_key(&spec.execution_id));
     match fs::symlink_metadata(&execution_dir) {
@@ -138,8 +155,8 @@ pub fn stage_inputs(
                 ));
             }
         } else {
-            let source_file = File::open(&source)
-                .map_err(|e| RunnerError::Backend(format!("cannot open artifact: {e}")))?;
+            let source_file = open_regular_file_no_follow(&source)
+                .map_err(|e| RunnerError::Backend(format!("cannot safely open artifact: {e}")))?;
             let mut destination_file = OpenOptions::new()
                 .write(true)
                 .create_new(true)
@@ -321,9 +338,22 @@ fn checked_source(root: &Path, relative: &Path) -> Result<PathBuf, RunnerError> 
     Ok(canonical)
 }
 
+fn open_regular_file_no_follow(path: &Path) -> std::io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.read(true).custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW);
+    let file = options.open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "artifact path is not a regular file",
+        ));
+    }
+    Ok(file)
+}
+
 fn digest_file(path: &Path) -> Result<String, RunnerError> {
-    let mut file =
-        File::open(path).map_err(|e| RunnerError::Backend(format!("cannot read artifact: {e}")))?;
+    let mut file = open_regular_file_no_follow(path)
+        .map_err(|e| RunnerError::Backend(format!("cannot safely read artifact: {e}")))?;
     let mut hasher = Sha256::new();
     let mut buffer = [0u8; 64 * 1024];
     loop {
@@ -470,6 +500,22 @@ mod tests {
         std::os::unix::fs::symlink(&outside, &execution_dir).unwrap();
         assert!(stage_inputs(&execution, &source, &staging).is_err());
         assert!(fs::read_dir(&outside).unwrap().next().is_none());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_symlinked_artifact_source_root() {
+        let root = temp_root();
+        let real_source = root.join("real-source");
+        let source_link = root.join("source-link");
+        fs::create_dir_all(&real_source).unwrap();
+        std::os::unix::fs::symlink(&real_source, &source_link).unwrap();
+        let mut execution = spec("artifact://unused", &"a".repeat(64));
+        execution.inputs.clear();
+        let staging = root.join("staging");
+        assert!(stage_inputs(&execution, &source_link, &staging).is_err());
+        assert!(!staging.exists());
         fs::remove_dir_all(root).unwrap();
     }
 
