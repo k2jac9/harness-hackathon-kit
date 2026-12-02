@@ -59,24 +59,20 @@ impl PodmanRunscBackend {
         })
     }
 
-    fn finalize_prelaunch_failure(
-        &self,
-        spec: &ExecutionSpec,
-        error: RunnerError,
-    ) -> RunnerError {
+    fn finalize_prelaunch_failure(&self, spec: &ExecutionSpec, error: RunnerError) -> RunnerError {
         let reason: String = error.to_string().chars().take(4000).collect();
         match artifact_staging::cleanup_execution(&self.staging_root, &spec.execution_id) {
-            Ok(_) => match self.registry.mark_terminal(
-                &spec.execution_id,
-                false,
-                None,
-                Some(&reason),
-            ) {
-                Ok(()) => error,
-                Err(registry_error) => RunnerError::Backend(format!(
-                    "{error}; could not finalize pre-launch failure record: {registry_error}"
-                )),
-            },
+            Ok(_) => {
+                match self
+                    .registry
+                    .mark_terminal(&spec.execution_id, false, None, Some(&reason))
+                {
+                    Ok(()) => error,
+                    Err(registry_error) => RunnerError::Backend(format!(
+                        "{error}; could not finalize pre-launch failure record: {registry_error}"
+                    )),
+                }
+            }
             Err(cleanup_error) => {
                 let _ = self.registry.mark_terminating(&spec.execution_id);
                 RunnerError::Backend(format!(
@@ -162,11 +158,6 @@ impl ExecutionBackend for PodmanRunscBackend {
             Err(error) => return Err(self.finalize_prelaunch_failure(spec, error)),
         };
 
-        process_supervisor::execute_prepared(
-            &plan,
-            spec,
-            &self.registry,
-            &self.staging_root,
-        )
+        process_supervisor::execute_prepared(&plan, spec, &self.registry, &self.staging_root)
     }
 }
