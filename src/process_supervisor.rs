@@ -2,12 +2,14 @@ use crate::{
     artifact_staging, cgroup_discovery, cgroup_v2,
     cgroup_v2::CgroupV2Snapshot,
     execution_runner::{ExecutionMeasurements, ExecutionResult, ExecutionSpec, RunnerError},
+    host_preflight,
     output_capture::{capture_stream, CapturedStream, OutputBudget},
     podman_runsc::{self, PodmanRunscPlan},
 };
 use sha2::{Digest, Sha256};
 use std::{
     io::Read,
+    os::unix::process::CommandExt,
     path::{Path, PathBuf},
     process::{Command, ExitStatus, Stdio},
     sync::Arc,
@@ -374,13 +376,17 @@ fn run_podman_bounded(plan: &PodmanRunscPlan, args: &[&str]) -> Result<(i32, Vec
             Ok(Some(status)) => break status,
             Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(10)),
             Ok(None) => {
+                host_preflight::kill_process_group(child.id());
                 let _ = child.kill();
                 let _ = child.wait();
+                let _ = reader.join();
                 return Err("Podman lifecycle command exceeded its deadline".into());
             }
             Err(error) => {
+                host_preflight::kill_process_group(child.id());
                 let _ = child.kill();
                 let _ = child.wait();
+                let _ = reader.join();
                 return Err(format!(
                     "cannot supervise Podman lifecycle command: {error}"
                 ));
