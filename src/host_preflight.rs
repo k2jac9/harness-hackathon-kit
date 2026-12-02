@@ -4,6 +4,7 @@ use std::{
     io::Read,
     os::unix::fs::PermissionsExt,
     path::Path,
+    os::unix::process::CommandExt,
     process::{Child, Command, Output, Stdio},
     thread,
     time::{Duration, Instant},
@@ -169,6 +170,14 @@ pub fn run(podman: &Path, runsc: &Path, seccomp: &Path) -> Report {
     Report { checks }
 }
 
+fn kill_process_group(pid: u32) {
+    // Kill descendants as well as the direct host-probe child; otherwise an
+    // inherited pipe handle can keep reader threads blocked after a timeout.
+    unsafe {
+        libc::kill(-(pid as libc::pid_t), libc::SIGKILL);
+    }
+}
+
 fn read_pipe(pipe: impl Read, limit: usize) -> std::io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
     pipe.take((limit + 1) as u64).read_to_end(&mut bytes)?;
@@ -188,6 +197,7 @@ fn bounded_output_with_timeout(
     if max_output == 0 || timeout.is_zero() {
         return Err("host command output limit and timeout must be positive".into());
     }
+    command.process_group(0);
     let mut child: Child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -212,6 +222,7 @@ fn bounded_output_with_timeout(
                 thread::sleep(Duration::from_millis(10));
             }
             Ok(None) => {
+                kill_process_group(child.id());
                 let _ = child.kill();
                 let _ = child.wait();
                 let _ = stdout_reader.join();
@@ -219,6 +230,7 @@ fn bounded_output_with_timeout(
                 return Err("host preflight command exceeded its deadline".into());
             }
             Err(error) => {
+                kill_process_group(child.id());
                 let _ = child.kill();
                 let _ = child.wait();
                 let _ = stdout_reader.join();
@@ -344,6 +356,17 @@ mod tests {
         let error =
             bounded_output_with_timeout(&mut command, 1024, Duration::from_millis(25)).unwrap_err();
         assert!(error.contains("deadline"));
+        assert!(started.elapsed() < Duration::from_secs(1));
+    }
+
+    #[test]
+    fn bounded_output_kills_descendants_on_timeout() {
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", "sleep 20 & wait"]);
+        let started = Instant::now();
+        let result =
+            bounded_output_with_timeout(&mut command, 1024, Duration::from_millis(25));
+        assert!(result.is_err());
         assert!(started.elapsed() < Duration::from_secs(1));
     }
 
