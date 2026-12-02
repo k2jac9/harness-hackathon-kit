@@ -117,7 +117,10 @@ impl ExecutionBackend for PodmanRunscBackend {
 
         // Never pull an image implicitly. Operators must pre-stage the exact,
         // digest-pinned image and this check must succeed locally.
-        let image = Command::new(&self.podman)
+        let mut podman_image = Command::new(&self.podman);
+        podman_runsc::sanitize_podman_command(&mut podman_image);
+        let image = podman_image
+            .arg("--remote=false")
             .args(["image", "exists", &spec.image])
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
