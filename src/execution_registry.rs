@@ -14,6 +14,7 @@ pub struct ExecutionRecord {
     pub updated_at_ms: i64,
     pub exit_code: Option<i32>,
     pub failure_reason: Option<String>,
+    pub owner_pid: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -81,12 +82,39 @@ impl ExecutionRegistry {
                     created_at_ms INTEGER NOT NULL,
                     updated_at_ms INTEGER NOT NULL,
                     exit_code INTEGER,
-                    failure_reason TEXT
+                    failure_reason TEXT,
+                    owner_pid INTEGER NOT NULL DEFAULT 0
                 );
                 CREATE INDEX IF NOT EXISTS executions_by_state
                     ON executions(state, updated_at_ms);",
             )
             .map_err(|error| format!("initialize execution registry: {error}"))?;
+        let has_owner_pid = {
+            let mut statement = connection
+                .prepare("PRAGMA table_info(executions)")
+                .map_err(|error| format!("inspect execution registry schema: {error}"))?;
+            let columns = statement
+                .query_map([], |row| row.get::<_, String>(1))
+                .map_err(|error| format!("read execution registry schema: {error}"))?;
+            let mut found = false;
+            for column in columns {
+                if column.map_err(|error| format!("read execution registry column: {error}"))?
+                    == "owner_pid"
+                {
+                    found = true;
+                    break;
+                }
+            }
+            found
+        };
+        if !has_owner_pid {
+            connection
+                .execute(
+                    "ALTER TABLE executions ADD COLUMN owner_pid INTEGER NOT NULL DEFAULT 0",
+                    [],
+                )
+                .map_err(|error| format!("migrate execution registry owner PID: {error}"))?;
+        }
         Ok(registry)
     }
 
@@ -169,6 +197,13 @@ impl ExecutionRegistry {
             updated_at_ms: row.get(4)?,
             exit_code: row.get(5)?,
             failure_reason: row.get(6)?,
+            owner_pid: u32::try_from(row.get::<_, i64>(7)?).map_err(|error| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    7,
+                    rusqlite::types::Type::Integer,
+                    Box::new(error),
+                )
+            })?,
         })
     }
 
@@ -177,15 +212,30 @@ impl ExecutionRegistry {
         execution_id: &str,
         container_name: &str,
     ) -> Result<ExecutionRecord, String> {
+        self.register_launch_for_pid(execution_id, container_name, std::process::id())
+    }
+
+    /// Register a launch with an explicit owner PID. The alternate form is
+    /// primarily useful for replay and deterministic recovery tests.
+    pub fn register_launch_for_pid(
+        &self,
+        execution_id: &str,
+        container_name: &str,
+        owner_pid: u32,
+    ) -> Result<ExecutionRecord, String> {
         Self::validate_identity(execution_id, container_name)?;
+        if owner_pid == 0 {
+            return Err("execution owner PID must be positive".into());
+        }
         let now = Self::now_ms()?;
         let connection = self.connect()?;
         connection
             .execute(
                 "INSERT INTO executions (
-                    execution_id, container_name, state, created_at_ms, updated_at_ms
-                 ) VALUES (?1, ?2, 'prepared', ?3, ?3)",
-                params![execution_id, container_name, now],
+                    execution_id, container_name, state, created_at_ms,
+                    updated_at_ms, owner_pid
+                 ) VALUES (?1, ?2, 'prepared', ?3, ?3, ?4)",
+                params![execution_id, container_name, now, owner_pid],
             )
             .map_err(|error| format!("persist execution launch intent: {error}"))?;
         self.get(execution_id)?
@@ -268,7 +318,7 @@ impl ExecutionRegistry {
         connection
             .query_row(
                 "SELECT execution_id, container_name, state, created_at_ms,
-                        updated_at_ms, exit_code, failure_reason
+                        updated_at_ms, exit_code, failure_reason, owner_pid
                  FROM executions WHERE execution_id = ?1",
                 params![execution_id],
                 Self::decode,
@@ -284,7 +334,7 @@ impl ExecutionRegistry {
         let mut statement = connection
             .prepare(
                 "SELECT execution_id, container_name, state, created_at_ms,
-                        updated_at_ms, exit_code, failure_reason
+                        updated_at_ms, exit_code, failure_reason, owner_pid
                  FROM executions
                  WHERE state IN ('prepared', 'running', 'terminating')
                  ORDER BY created_at_ms ASC",
