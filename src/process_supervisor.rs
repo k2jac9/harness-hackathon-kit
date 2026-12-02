@@ -1,6 +1,5 @@
 use crate::{
-    cgroup_discovery, cgroup_v2,
-    artifact_staging,
+    artifact_staging, cgroup_discovery, cgroup_v2,
     cgroup_v2::CgroupV2Snapshot,
     execution_runner::{ExecutionMeasurements, ExecutionResult, ExecutionSpec, RunnerError},
     output_capture::{capture_stream, CapturedStream, OutputBudget},
@@ -96,11 +95,7 @@ pub fn execute_registered(
         .mark_running(&spec.execution_id)
         .map_err(RunnerError::Backend)?;
 
-    let supervised = match execute(
-        plan,
-        spec.limits.wall_time_ms,
-        spec.limits.max_output_bytes,
-    ) {
+    let supervised = match execute(plan, spec.limits.wall_time_ms, spec.limits.max_output_bytes) {
         Ok(result) => result,
         Err(error) => {
             // Do not mark this failed: an error can occur while container
@@ -125,24 +120,26 @@ pub fn execute_registered(
         }
     };
     let measurements = &result.measurements;
-    let failure_reason = if measurements.timed_out
-        || measurements.wall_time_ms > spec.limits.wall_time_ms
-    {
-        Some("execution deadline exceeded".to_string())
-    } else if measurements.output_bytes > spec.limits.max_output_bytes {
-        Some("combined stdout/stderr output limit exceeded".to_string())
-    } else if measurements.memory_limit_exceeded {
-        Some("container memory limit was exceeded".to_string())
-    } else if measurements
-        .process_count
-        .is_some_and(|count| count > spec.limits.max_processes)
-    {
-        Some("container process limit was exceeded".to_string())
-    } else if result.exit_code != Some(0) {
-        Some(format!("workload exited with status {:?}", result.exit_code))
-    } else {
-        None
-    };
+    let failure_reason =
+        if measurements.timed_out || measurements.wall_time_ms > spec.limits.wall_time_ms {
+            Some("execution deadline exceeded".to_string())
+        } else if measurements.output_bytes > spec.limits.max_output_bytes {
+            Some("combined stdout/stderr output limit exceeded".to_string())
+        } else if measurements.memory_limit_exceeded {
+            Some("container memory limit was exceeded".to_string())
+        } else if measurements
+            .process_count
+            .is_some_and(|count| count > spec.limits.max_processes)
+        {
+            Some("container process limit was exceeded".to_string())
+        } else if result.exit_code != Some(0) {
+            Some(format!(
+                "workload exited with status {:?}",
+                result.exit_code
+            ))
+        } else {
+            None
+        };
     let succeeded = failure_reason.is_none();
 
     registry
