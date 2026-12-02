@@ -83,7 +83,9 @@ pub fn stage_inputs(
     let canonical_execution_dir = execution_dir.canonicalize().map_err(|e| {
         RunnerError::Backend(format!("cannot resolve execution staging directory: {e}"))
     })?;
-    if canonical_execution_dir != execution_dir || !canonical_execution_dir.starts_with(&staging_root) {
+    if canonical_execution_dir != execution_dir
+        || !canonical_execution_dir.starts_with(&staging_root)
+    {
         return Err(RunnerError::InvalidSpec(
             "staging directory escaped the trusted staging root".into(),
         ));
