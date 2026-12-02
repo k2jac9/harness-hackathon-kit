@@ -201,7 +201,10 @@ mod tests {
         for required in [
             "--pull=never",
             "--label=io.harness-arena.managed=true",
-            &format!("--label=io.harness-arena.execution-sha256={}", hex_prefix(&Sha256::digest(spec().execution_id.as_bytes()), 64)),
+            &format!(
+                "--label=io.harness-arena.execution-sha256={}",
+                hex_prefix(&Sha256::digest(spec().execution_id.as_bytes()), 64)
+            ),
             "--runtime=/usr/bin/runsc",
             "--runtime-flag=network=none",
             "--runtime-flag=oci-seccomp",
@@ -224,8 +227,14 @@ mod tests {
             );
         }
         assert!(plan.container_name.starts_with("harness-"));
-        assert!(plan.args.iter().any(|arg| arg == "--label=io.harness-arena.managed=true"));
-        assert!(plan.args.iter().any(|arg| arg.starts_with("--label=io.harness-arena.execution-sha256=")));
+        assert!(plan
+            .args
+            .iter()
+            .any(|arg| arg == "--label=io.harness-arena.managed=true"));
+        assert!(plan
+            .args
+            .iter()
+            .any(|arg| arg.starts_with("--label=io.harness-arena.execution-sha256=")));
         assert!(plan
             .args
             .iter()
