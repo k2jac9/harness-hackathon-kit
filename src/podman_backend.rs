@@ -6,7 +6,6 @@ use crate::{
     host_preflight,
     podman_runsc,
     process_supervisor,
-    sqlite_store::WorkflowStore,
     execution_registry::ExecutionRegistry,
 };
 use std::{
