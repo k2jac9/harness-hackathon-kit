@@ -224,7 +224,13 @@ impl ExecutionRegistry {
                 "UPDATE executions
                  SET state = ?1, updated_at_ms = ?2, exit_code = ?3, failure_reason = ?4
                  WHERE execution_id = ?5 AND state IN ('prepared', 'running', 'terminating')",
-                params![state, Self::now_ms()?, exit_code, failure_reason, execution_id],
+                params![
+                    state,
+                    Self::now_ms()?,
+                    exit_code,
+                    failure_reason,
+                    execution_id
+                ],
             )
             .map_err(|error| format!("finalize execution record: {error}"))?;
         if changed != 1 {
@@ -323,7 +329,9 @@ mod tests {
     #[test]
     fn refuses_unowned_or_noncanonical_container_names() {
         let registry = registry();
-        assert!(registry.register_launch("exec-3", "unrelated-container").is_err());
+        assert!(registry
+            .register_launch("exec-3", "unrelated-container")
+            .is_err());
         assert!(registry
             .register_launch("exec-3", "harness-../../etc/passwd")
             .is_err());
