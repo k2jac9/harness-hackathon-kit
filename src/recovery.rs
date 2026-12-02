@@ -1,6 +1,7 @@
 use crate::{
     artifact_staging,
     execution_registry::{ExecutionRecord, ExecutionRegistry},
+    podman_runsc,
 };
 use sha2::{Digest, Sha256};
 use std::{
@@ -42,7 +43,10 @@ struct PodmanCli {
 
 impl PodmanCli {
     fn run(&self, args: &[&str]) -> Result<i32, String> {
-        let mut child = Command::new(&self.executable)
+        let mut command = Command::new(&self.executable);
+        podman_runsc::sanitize_podman_command(&mut command);
+        let mut child = command
+            .arg("--remote=false")
             .args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -71,7 +75,10 @@ impl PodmanCli {
     }
 
     fn run_capture(&self, args: &[&str]) -> Result<(i32, Vec<u8>), String> {
-        let mut child = Command::new(&self.executable)
+        let mut command = Command::new(&self.executable);
+        podman_runsc::sanitize_podman_command(&mut command);
+        let mut child = command
+            .arg("--remote=false")
             .args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
