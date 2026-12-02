@@ -207,11 +207,7 @@ mod tests {
             admin.removed.lock().unwrap().as_slice(),
             &[CONTAINER_A.to_string()]
         );
-        assert!(admin
-            .existing
-            .lock()
-            .unwrap()
-            .contains("unowned-container"));
+        assert!(admin.existing.lock().unwrap().contains("unowned-container"));
         assert!(registry.unresolved().unwrap().is_empty());
         assert_eq!(
             registry.get("a").unwrap().unwrap().state,
