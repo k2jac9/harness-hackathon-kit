@@ -182,7 +182,9 @@ fn valid_immutable_id(value: &str) -> bool {
 }
 
 fn owner_process_is_alive(pid: u32) -> bool {
-    pid != 0 && Path::new("/proc").join(pid.to_string()).is_dir()
+    // PID 0 represents a legacy registry row whose owner was not recorded.
+    // Treat unknown ownership as live so automatic recovery cannot guess.
+    pid == 0 || Path::new("/proc").join(pid.to_string()).is_dir()
 }
 
 fn reconcile_record(
@@ -195,7 +197,7 @@ fn reconcile_record(
     // after the owning runner process has exited.
     if owner_process_is_alive(record.owner_pid) {
         return Err(format!(
-            "runner process {} is still alive; recovery is only safe after it exits",
+            "runner process {} is alive or its owner PID is unknown; recovery is only safe after ownership is verified",
             record.owner_pid
         ));
     }
@@ -405,6 +407,35 @@ mod tests {
             registry.get("a").unwrap().unwrap().state,
             ExecutionState::Failed
         );
+    }
+
+    #[test]
+    fn recovery_skips_legacy_records_with_unknown_owner_pid() {
+        let registry = registry();
+        let name = container_name("unknown-owner");
+        registry
+            .register_launch_for_pid("unknown-owner", &name, u32::MAX)
+            .unwrap();
+        // Simulate a record upgraded from a schema that did not store an owner.
+        let connection = rusqlite::Connection::open(&registry.path).unwrap();
+        connection
+            .execute(
+                "UPDATE executions SET owner_pid = 0 WHERE execution_id = ?1",
+                rusqlite::params!["unknown-owner"],
+            )
+            .unwrap();
+        let admin = FakeAdmin::default();
+        admin
+            .existing
+            .lock()
+            .unwrap()
+            .insert(name.clone(), identity("unknown-owner", 'e'));
+
+        let report = recover_with_admin(&admin, &registry).unwrap();
+        assert_eq!(report.unresolved.len(), 1);
+        assert!(report.unresolved[0].contains("unknown"));
+        assert!(admin.removed.lock().unwrap().is_empty());
+        assert_eq!(registry.unresolved().unwrap().len(), 1);
     }
 
     #[test]
