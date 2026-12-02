@@ -6,11 +6,18 @@ use crate::{
 use sha2::{Digest, Sha256};
 use std::{
     io::Read,
+    os::unix::process::CommandExt,
     path::Path,
     process::{Command, Stdio},
     thread,
     time::{Duration, Instant},
 };
+
+fn kill_process_group(pid: u32) {
+    unsafe {
+        libc::kill(-(pid as libc::pid_t), libc::SIGKILL);
+    }
+}
 
 const MANAGED_LABEL: &str = "io.harness-arena.managed";
 const EXECUTION_LABEL: &str = "io.harness-arena.execution-sha256";
@@ -45,6 +52,7 @@ impl PodmanCli {
     fn run(&self, args: &[&str]) -> Result<i32, String> {
         let mut command = Command::new(&self.executable);
         podman_runsc::sanitize_podman_command(&mut command);
+        command.process_group(0);
         let mut child = command
             .arg("--remote=false")
             .args(args)
@@ -61,11 +69,13 @@ impl PodmanCli {
                     thread::sleep(Duration::from_millis(10));
                 }
                 Ok(None) => {
+                    kill_process_group(child.id());
                     let _ = child.kill();
                     let _ = child.wait();
                     return Err("Podman recovery command exceeded its deadline".into());
                 }
                 Err(error) => {
+                    kill_process_group(child.id());
                     let _ = child.kill();
                     let _ = child.wait();
                     return Err(format!("cannot supervise Podman recovery command: {error}"));
@@ -102,13 +112,17 @@ impl PodmanCli {
                     thread::sleep(Duration::from_millis(10));
                 }
                 Ok(None) => {
+                    kill_process_group(child.id());
                     let _ = child.kill();
                     let _ = child.wait();
+                    let _ = reader.join();
                     return Err("Podman inspect exceeded its deadline".into());
                 }
                 Err(error) => {
+                    kill_process_group(child.id());
                     let _ = child.kill();
                     let _ = child.wait();
+                    let _ = reader.join();
                     return Err(format!("cannot supervise Podman inspect: {error}"));
                 }
             }
