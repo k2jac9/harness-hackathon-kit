@@ -204,7 +204,7 @@ pub(crate) fn read_seccomp_profile(path: &Path) -> Result<Value, String> {
     Ok(value)
 }
 
-fn kill_process_group(pid: u32) {
+pub(crate) fn kill_process_group(pid: u32) {
     // Kill descendants as well as the direct host-probe child; otherwise an
     // inherited pipe handle can keep reader threads blocked after a timeout.
     unsafe {
