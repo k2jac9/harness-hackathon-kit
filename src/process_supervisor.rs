@@ -377,7 +377,7 @@ fn run_podman_bounded(plan: &PodmanRunscPlan, args: &[&str]) -> Result<(i32, Vec
             Ok(Some(status)) => {
                 host_preflight::kill_process_group(child.id());
                 break status;
-            },
+            }
             Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(10)),
             Ok(None) => {
                 host_preflight::kill_process_group(child.id());
