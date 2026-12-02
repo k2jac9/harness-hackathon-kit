@@ -410,9 +410,7 @@ mod tests {
     fn recovery_cleans_staged_artifacts_before_terminalizing() {
         let registry = registry();
         let name = container_name("with-artifacts");
-        registry
-            .register_launch("with-artifacts", &name)
-            .unwrap();
+        registry.register_launch("with-artifacts", &name).unwrap();
         let staging = std::env::temp_dir().join(format!(
             "harness-recovery-artifacts-{}-{}",
             std::process::id(),
@@ -422,12 +420,9 @@ mod tests {
         std::fs::create_dir_all(&execution_dir).unwrap();
         std::fs::write(execution_dir.join("input.blob"), b"staged").unwrap();
 
-        let report = recover_with_admin_and_cleanup(
-            &FakeAdmin::default(),
-            &registry,
-            Some(&staging),
-        )
-        .unwrap();
+        let report =
+            recover_with_admin_and_cleanup(&FakeAdmin::default(), &registry, Some(&staging))
+                .unwrap();
         assert_eq!(report.already_absent, 1);
         assert!(report.unresolved.is_empty());
         assert!(!execution_dir.exists());
@@ -446,24 +441,18 @@ mod tests {
             NEXT_ID.fetch_add(1, Ordering::Relaxed)
         ));
 
-        let first = recover_with_admin_and_cleanup(
-            &FakeAdmin::default(),
-            &registry,
-            Some(&staging),
-        )
-        .unwrap();
+        let first =
+            recover_with_admin_and_cleanup(&FakeAdmin::default(), &registry, Some(&staging))
+                .unwrap();
         assert_eq!(first.unresolved.len(), 1);
         assert_eq!(registry.unresolved().unwrap().len(), 1);
 
         let execution_dir = staging.join(expected_execution_digest("cleanup-retry"));
         std::fs::create_dir_all(&execution_dir).unwrap();
         std::fs::write(execution_dir.join("input.blob"), b"staged").unwrap();
-        let second = recover_with_admin_and_cleanup(
-            &FakeAdmin::default(),
-            &registry,
-            Some(&staging),
-        )
-        .unwrap();
+        let second =
+            recover_with_admin_and_cleanup(&FakeAdmin::default(), &registry, Some(&staging))
+                .unwrap();
         assert_eq!(second.already_absent, 1);
         assert!(second.unresolved.is_empty());
         assert!(!execution_dir.exists());
