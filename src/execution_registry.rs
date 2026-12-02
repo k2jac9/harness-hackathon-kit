@@ -208,11 +208,14 @@ impl ExecutionRegistry {
         exit_code: Option<i32>,
         failure_reason: Option<&str>,
     ) -> Result<(), String> {
-        if succeeded && failure_reason.is_some() {
-            return Err("successful execution cannot have a failure reason".into());
+        if succeeded && (exit_code != Some(0) || failure_reason.is_some()) {
+            return Err("successful execution requires exit code 0 and no failure reason".into());
         }
-        if !succeeded && failure_reason.is_none_or(str::is_empty) {
+        if !succeeded && failure_reason.is_none_or(|reason| reason.trim().is_empty()) {
             return Err("failed execution requires a non-empty failure reason".into());
+        }
+        if failure_reason.is_some_and(|reason| reason.len() > 4096) {
+            return Err("execution failure reason exceeds 4096 bytes".into());
         }
         let state = if succeeded { "succeeded" } else { "failed" };
         let connection = self.connect()?;
