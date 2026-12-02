@@ -112,7 +112,10 @@ impl ExecutionRegistry {
             .map_err(|_| "execution registry clock overflow".to_string())
     }
 
-    pub(crate) fn validate_identity(execution_id: &str, container_name: &str) -> Result<(), String> {
+    pub(crate) fn validate_identity(
+        execution_id: &str,
+        container_name: &str,
+    ) -> Result<(), String> {
         if execution_id.trim().is_empty() || execution_id.len() > 256 {
             return Err("execution ID must be non-empty and at most 256 bytes".into());
         }
