@@ -138,7 +138,7 @@ pub fn stage_inputs(
                 "inputs exceed the 1 GiB total staging limit".into(),
             ));
         }
-        let actual = digest_reader(&mut source_file)?;
+        let actual = digest_reader(&mut source_file, MAX_ARTIFACT_BYTES)?;
         if actual != input.sha256 {
             return Err(RunnerError::InvalidSpec(format!(
                 "artifact digest mismatch for {}",
@@ -342,7 +342,8 @@ fn open_file_beneath(root: &Path, relative: &Path) -> std::io::Result<File> {
             std::io::Error::new(std::io::ErrorKind::InvalidInput, "artifact path contains NUL")
         })?;
         let final_component = index + 1 == components.len();
-        let mut flags = libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_RDONLY;
+        let mut flags =
+            libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_RDONLY | libc::O_NONBLOCK;
         if !final_component {
             flags |= libc::O_DIRECTORY;
         }
@@ -394,18 +395,30 @@ fn open_regular_file_no_follow(path: &Path) -> std::io::Result<File> {
 fn digest_file(path: &Path) -> Result<String, RunnerError> {
     let mut file = open_regular_file_no_follow(path)
         .map_err(|e| RunnerError::Backend(format!("cannot safely read artifact: {e}")))?;
-    digest_reader(&mut file)
+    digest_reader(&mut file, MAX_ARTIFACT_BYTES)
 }
 
-fn digest_reader(reader: &mut impl Read) -> Result<String, RunnerError> {
+fn digest_reader(reader: &mut impl Read, max_bytes: u64) -> Result<String, RunnerError> {
     let mut hasher = Sha256::new();
+    let mut total = 0u64;
     let mut buffer = [0u8; 64 * 1024];
     loop {
+        let remaining_plus_one = max_bytes.saturating_sub(total).saturating_add(1);
+        let read_limit = usize::try_from(remaining_plus_one.min(buffer.len() as u64))
+            .unwrap_or(buffer.len());
         let count = reader
-            .read(&mut buffer)
+            .read(&mut buffer[..read_limit])
             .map_err(|e| RunnerError::Backend(format!("cannot hash artifact: {e}")))?;
         if count == 0 {
             break;
+        }
+        total = total
+            .checked_add(count as u64)
+            .ok_or_else(|| RunnerError::InvalidSpec("artifact size overflow".into()))?;
+        if total > max_bytes {
+            return Err(RunnerError::InvalidSpec(
+                "artifact exceeds the 512 MiB per-file staging limit".into(),
+            ));
         }
         hasher.update(&buffer[..count]);
     }
@@ -561,6 +574,12 @@ mod tests {
         assert!(stage_inputs(&execution, &source_link, &staging).is_err());
         assert!(!staging.exists());
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn digest_reader_enforces_a_hard_byte_limit() {
+        assert!(digest_reader(&mut &b"12345"[..], 4).is_err());
+        assert!(digest_reader(&mut &b"1234"[..], 4).is_ok());
     }
 
     #[test]
