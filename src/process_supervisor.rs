@@ -6,6 +6,7 @@ use crate::{
     output_capture::{capture_stream, CapturedStream, OutputBudget},
     podman_runsc::PodmanRunscPlan,
 };
+use sha2::{Digest, Sha256};
 use std::{
     io::Read,
     path::{Path, PathBuf},
