@@ -42,19 +42,21 @@ pub fn run(podman: &Path, runsc: &Path, seccomp: &Path) -> Report {
     });
 
     let uid_map = fs::read_to_string("/proc/self/uid_map").unwrap_or_default();
-    let host_mapping = uid_map
-        .lines()
-        .next()
-        .and_then(parse_map)
-        .is_some_and(|(inside, outside, len)| {
-            inside == 0
-                && ((outside == 0 && len >= u32::MAX as u64) || (outside != 0 && len > 0))
-        });
+    let host_mapping =
+        uid_map
+            .lines()
+            .next()
+            .and_then(parse_map)
+            .is_some_and(|(inside, outside, len)| {
+                inside == 0
+                    && ((outside == 0 && len >= u32::MAX as u64) || (outside != 0 && len > 0))
+            });
     checks.push(Check {
         name: "User namespace mapping",
         passed: host_mapping,
         detail: if host_mapping {
-            "host user namespace mapping is readable; rootless Podman creates the container mapping".into()
+            "host user namespace mapping is readable; rootless Podman creates the container mapping"
+                .into()
         } else {
             "host user namespace mapping could not be confirmed".into()
         },
