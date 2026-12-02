@@ -155,8 +155,24 @@ pub fn validate_spec(spec: &ExecutionSpec) -> Result<(), RunnerError> {
     let (image_name, digest) = spec.image.rsplit_once("@sha256:").ok_or_else(|| {
         RunnerError::InvalidSpec("image must be pinned with @sha256:<64 lowercase hex>".into())
     })?;
-    if image_name.is_empty()
-        || digest.len() != 64
+    let valid_image_name = !image_name.is_empty()
+        && image_name
+            .bytes()
+            .next()
+            .is_some_and(|byte| byte.is_ascii_alphanumeric())
+        && image_name.bytes().all(|byte| {
+            byte.is_ascii_lowercase()
+                || byte.is_ascii_digit()
+                || matches!(byte, b'.' | b'_' | b'-' | b'/' | b':')
+        })
+        && !image_name.contains("//")
+        && !image_name.split('/').any(|part| part.is_empty() || part == "." || part == "..");
+    if !valid_image_name {
+        return Err(RunnerError::InvalidSpec(
+            "image name contains invalid OCI reference syntax or begins with an option prefix".into(),
+        ));
+    }
+    if digest.len() != 64
         || !digest
             .bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
@@ -263,14 +279,18 @@ pub fn validate_spec(spec: &ExecutionSpec) -> Result<(), RunnerError> {
                 "input SHA-256 digest is malformed".into(),
             ));
         }
-        if !input.target.starts_with('/')
-            || input.target == "/"
-            || input
-                .target
-                .split('/')
-                .any(|part| part == "." || part == "..")
-            || !targets.insert(&input.target)
-        {
+        let target_segments: Vec<_> = input.target.split('/').skip(1).collect();
+        let valid_target = input.target.starts_with('/')
+            && input.target != "/"
+            && target_segments.iter().all(|part| {
+                !part.is_empty()
+                    && *part != "."
+                    && *part != ".."
+                    && part.bytes().all(|byte| {
+                        byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-')
+                    })
+            });
+        if !valid_target || !targets.insert(&input.target) {
             return Err(RunnerError::InvalidSpec(
                 "input targets must be unique, absolute, and traversal-free".into(),
             ));
@@ -447,6 +467,30 @@ mod tests {
     #[test]
     fn validates_digest_pinned_execution_spec() {
         assert!(validate_spec(&spec()).is_ok());
+    }
+
+    #[test]
+    fn rejects_option_injection_and_malformed_image_names() {
+        for image in [
+            format!("--network=host@sha256:{}", "a".repeat(64)),
+            format!("ghcr.io/example/runner,--network=host@sha256:{}", "a".repeat(64)),
+            format!("ghcr.io/example/../host@sha256:{}", "a".repeat(64)),
+            format!("ghcr.io/example runner@sha256:{}", "a".repeat(64)),
+        ] {
+            let mut execution = spec();
+            execution.image = image;
+            assert!(validate_spec(&execution).is_err());
+        }
+    }
+
+    #[test]
+    fn rejects_mount_option_delimiters_in_container_targets() {
+        let mut execution = spec();
+        execution.inputs[0].target = "/workspace/input,ro=false".into();
+        assert!(validate_spec(&execution).is_err());
+
+        execution.inputs[0].target = "/workspace/input:rw".into();
+        assert!(validate_spec(&execution).is_err());
     }
 
     #[test]
