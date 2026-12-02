@@ -334,7 +334,11 @@ fn run() -> Result<(), String> {
             );
         }
         Some("runner") if args.len() == 10 && args[2] == "execute" => {
-            if env::var("HARNESS_ARENA_ENABLE_EXPERIMENTAL_RUNNER").ok().as_deref() != Some("1") {
+            if env::var("HARNESS_ARENA_ENABLE_EXPERIMENTAL_RUNNER")
+                .ok()
+                .as_deref()
+                != Some("1")
+            {
                 return Err(
                     "local sandbox execution is experimental; set HARNESS_ARENA_ENABLE_EXPERIMENTAL_RUNNER=1 to explicitly enable it".into()
                 );
@@ -364,13 +368,7 @@ fn run() -> Result<(), String> {
             }
             let registry = execution_registry::ExecutionRegistry::open(&args[9])?;
             let backend = podman_backend::PodmanRunscBackend::new(
-                &args[6],
-                &args[7],
-                &args[8],
-                &args[4],
-                &args[5],
-                registry,
-                &preflight,
+                &args[6], &args[7], &args[8], &args[4], &args[5], registry, &preflight,
             )
             .map_err(|error| error.to_string())?;
             let result = execution_runner::execute_isolated(&backend, &spec)
