@@ -85,16 +85,19 @@ impl ExecutionRegistry {
             .create(true)
             .mode(0o600)
             .custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW);
-        let database_file = database_options
-            .open(&path)
-            .map_err(|error| format!("open private execution registry {}: {error}", path.display()))?;
+        let database_file = database_options.open(&path).map_err(|error| {
+            format!(
+                "open private execution registry {}: {error}",
+                path.display()
+            )
+        })?;
         let database_metadata = database_file
             .metadata()
             .map_err(|error| format!("inspect execution registry: {error}"))?;
-        if !database_metadata.is_file()
-            || database_metadata.uid() != unsafe { libc::geteuid() }
-        {
-            return Err("execution registry must be a regular file owned by the runner user".into());
+        if !database_metadata.is_file() || database_metadata.uid() != unsafe { libc::geteuid() } {
+            return Err(
+                "execution registry must be a regular file owned by the runner user".into(),
+            );
         }
         database_file
             .set_permissions(std::fs::Permissions::from_mode(0o600))
