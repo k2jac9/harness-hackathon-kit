@@ -9,6 +9,7 @@ pub struct PodmanRunscPlan {
     pub args: Vec<String>,
     pub environment: Vec<(String, String)>,
     pub container_name: String,
+    pub execution_digest: String,
 }
 
 impl PodmanRunscPlan {
@@ -149,6 +150,7 @@ pub fn build_plan_with_staged_inputs(
         args,
         environment,
         container_name,
+        execution_digest,
     })
 }
 
