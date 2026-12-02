@@ -285,7 +285,7 @@ mod tests {
         command
             .args([
                 "-c",
-                "/usr/bin/printenv CONTAINER_HOST; /usr/bin/printenv DOCKER_HOST; /usr/bin/printenv CONTAINERS_CONF",
+                "/usr/bin/printenv CONTAINER_HOST; /usr/bin/printenv DOCKER_HOST; /usr/bin/printenv CONTAINERS_CONF; true",
             ])
             .env("CONTAINER_HOST", "tcp://untrusted.example")
             .env("DOCKER_HOST", "unix:///tmp/remote.sock")
