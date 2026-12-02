@@ -1,6 +1,8 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+pub const MAX_EXECUTION_OUTPUT_BYTES: u64 = 8 * 1024 * 1024;
+
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum NetworkPolicy {
@@ -106,6 +108,12 @@ pub struct ExecutionMeasurements {
 pub struct ExecutionResult {
     pub execution_id: String,
     pub exit_code: Option<i32>,
+    /// Retained stdout bytes encoded as lowercase hexadecimal.
+    pub stdout_hex: String,
+    /// Retained stderr bytes encoded as lowercase hexadecimal.
+    pub stderr_hex: String,
+    pub stdout_truncated: bool,
+    pub stderr_truncated: bool,
     pub measurements: ExecutionMeasurements,
 }
 
@@ -198,6 +206,12 @@ pub fn validate_spec(spec: &ExecutionSpec) -> Result<(), RunnerError> {
         return Err(RunnerError::InvalidSpec(
             "all execution limits must be positive".into(),
         ));
+    }
+    if spec.limits.max_output_bytes > MAX_EXECUTION_OUTPUT_BYTES {
+        return Err(RunnerError::InvalidSpec(format!(
+            "max_output_bytes exceeds the {} MiB output ceiling",
+            MAX_EXECUTION_OUTPUT_BYTES / (1024 * 1024)
+        )));
     }
     let environment_bytes = spec
         .env
@@ -389,6 +403,10 @@ mod tests {
             Ok(ExecutionResult {
                 execution_id: spec.execution_id.clone(),
                 exit_code: Some(0),
+                stdout_hex: String::new(),
+                stderr_hex: String::new(),
+                stdout_truncated: false,
+                stderr_truncated: false,
                 measurements: self.measurements.clone(),
             })
         }
@@ -436,6 +454,16 @@ mod tests {
         let mut spec = spec();
         spec.image = "ghcr.io/example/runner:latest".into();
         assert!(validate_spec(&spec).is_err());
+    }
+
+    #[test]
+    fn rejects_output_allowance_above_result_serialization_ceiling() {
+        let mut execution = spec();
+        execution.limits.max_output_bytes = MAX_EXECUTION_OUTPUT_BYTES + 1;
+        assert!(validate_spec(&execution)
+            .unwrap_err()
+            .to_string()
+            .contains("output ceiling"));
     }
 
     #[test]
