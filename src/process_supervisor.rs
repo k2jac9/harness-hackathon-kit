@@ -109,7 +109,20 @@ pub fn execute(
     let mut next_cgroup_sample = Instant::now();
     let status = loop {
         match child.try_wait() {
-            Ok(Some(status)) => break status,
+            Ok(Some(status)) => {
+                // A Podman client can exit while a container remains running
+                // (for example after an interrupted client lifecycle). Only
+                // real Podman run plans are reconciled; unit-test shims are not.
+                if plan.args.first().is_some_and(|argument| argument == "run")
+                    && !reconcile_after_client_exit(plan)
+                {
+                    return Err(RunnerError::Backend(
+                        "Podman client exited but container stop/removal could not be confirmed"
+                            .into(),
+                    ));
+                }
+                break status;
+            },
             Ok(None) => {}
             Err(error) => {
                 termination_confirmed = terminate_container(plan);
@@ -188,6 +201,33 @@ pub fn execute(
         container_termination_confirmed: termination_confirmed,
         cgroup_snapshot,
     })
+}
+
+fn reconcile_after_client_exit(plan: &PodmanRunscPlan) -> bool {
+    let inspect = Command::new(&plan.executable)
+        .args([
+            "inspect",
+            "--format",
+            "{{.State.Running}}",
+            &plan.container_name,
+        ])
+        .envs(plan.environment.iter().cloned())
+        .stdin(Stdio::null())
+        .output();
+    match inspect {
+        Ok(result) if result.status.success() => match String::from_utf8_lossy(&result.stdout).trim() {
+            "false" => true,
+            "true" => terminate_container(plan),
+            _ => false,
+        },
+        Ok(result) => {
+            let error = String::from_utf8_lossy(&result.stderr).to_ascii_lowercase();
+            error.contains("no such container")
+                || error.contains("no container with name")
+                || error.contains("no container with id")
+        }
+        Err(_) => false,
+    }
 }
 
 fn terminate_container(plan: &PodmanRunscPlan) -> bool {
