@@ -4,7 +4,9 @@ use sha2::{Digest, Sha256};
 use std::os::unix::fs::PermissionsExt;
 use std::{
     fs::{self, File, OpenOptions},
-    io::{Read, Write},
+    io::{Read, Seek, SeekFrom, Write},
+    os::fd::{AsRawFd, FromRawFd},
+    os::unix::ffi::OsStrExt,
     os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::{Component, Path, PathBuf},
 };
@@ -115,8 +117,12 @@ pub fn stage_inputs(
     let mut total_staged_bytes = 0u64;
     for input in &spec.inputs {
         let relative = artifact_relative_path(&input.artifact_uri)?;
-        let source = checked_source(&source_root, &relative)?;
-        let source_size = fs::metadata(&source)
+        // Resolve each path component relative to an already-open directory
+        // descriptor. O_NOFOLLOW on every component closes parent-symlink races.
+        let mut source_file = open_file_beneath(&source_root, &relative)
+            .map_err(|e| RunnerError::Backend(format!("cannot safely open artifact: {e}")))?;
+        let source_size = source_file
+            .metadata()
             .map_err(|e| RunnerError::Backend(format!("cannot inspect artifact size: {e}")))?
             .len();
         if source_size > MAX_ARTIFACT_BYTES {
@@ -132,7 +138,7 @@ pub fn stage_inputs(
                 "inputs exceed the 1 GiB total staging limit".into(),
             ));
         }
-        let actual = digest_file(&source)?;
+        let actual = digest_reader(&mut source_file)?;
         if actual != input.sha256 {
             return Err(RunnerError::InvalidSpec(format!(
                 "artifact digest mismatch for {}",
@@ -155,8 +161,9 @@ pub fn stage_inputs(
                 ));
             }
         } else {
-            let source_file = open_regular_file_no_follow(&source)
-                .map_err(|e| RunnerError::Backend(format!("cannot safely open artifact: {e}")))?;
+            source_file
+                .seek(SeekFrom::Start(0))
+                .map_err(|e| RunnerError::Backend(format!("cannot rewind artifact: {e}")))?;
             let mut destination_file = OpenOptions::new()
                 .write(true)
                 .create_new(true)
@@ -310,32 +317,63 @@ fn artifact_relative_path(uri: &str) -> Result<PathBuf, RunnerError> {
     Ok(relative)
 }
 
-fn checked_source(root: &Path, relative: &Path) -> Result<PathBuf, RunnerError> {
-    let mut current = root.to_path_buf();
-    for component in relative.components() {
-        let Component::Normal(segment) = component else {
-            return Err(RunnerError::InvalidSpec(
-                "artifact path is not normalized".into(),
-            ));
-        };
-        current.push(segment);
-        let metadata = fs::symlink_metadata(&current)
-            .map_err(|e| RunnerError::Backend(format!("artifact path cannot be inspected: {e}")))?;
-        if metadata.file_type().is_symlink() {
-            return Err(RunnerError::InvalidSpec(
-                "symlinks are not accepted in artifact paths".into(),
-            ));
-        }
-    }
-    let canonical = current
-        .canonicalize()
-        .map_err(|e| RunnerError::Backend(format!("cannot resolve artifact path: {e}")))?;
-    if !canonical.starts_with(root) || !canonical.is_file() {
-        return Err(RunnerError::InvalidSpec(
-            "artifact must be a regular file beneath the source root".into(),
+fn open_file_beneath(root: &Path, relative: &Path) -> std::io::Result<File> {
+    let mut root_options = OpenOptions::new();
+    root_options
+        .read(true)
+        .custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_DIRECTORY);
+    let mut directory = root_options.open(root)?;
+    let components: Vec<_> = relative.components().collect();
+    if components.is_empty() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "artifact path is empty",
         ));
     }
-    Ok(canonical)
+
+    for (index, component) in components.iter().enumerate() {
+        let Component::Normal(segment) = component else {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "artifact path is not normalized",
+            ));
+        };
+        let name = std::ffi::CString::new(segment.as_bytes()).map_err(|_| {
+            std::io::Error::new(std::io::ErrorKind::InvalidInput, "artifact path contains NUL")
+        })?;
+        let final_component = index + 1 == components.len();
+        let mut flags = libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_RDONLY;
+        if !final_component {
+            flags |= libc::O_DIRECTORY;
+        }
+        let fd = unsafe { libc::openat(directory.as_raw_fd(), name.as_ptr(), flags) };
+        if fd < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        let opened = unsafe { File::from_raw_fd(fd) };
+        let metadata = opened.metadata()?;
+        if final_component {
+            if !metadata.is_file() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "artifact is not a regular file",
+                ));
+            }
+            return Ok(opened);
+        }
+        if !metadata.is_dir() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "artifact path component is not a directory",
+            ));
+        }
+        directory = opened;
+    }
+
+    Err(std::io::Error::new(
+        std::io::ErrorKind::InvalidInput,
+        "artifact path did not resolve to a file",
+    ))
 }
 
 fn open_regular_file_no_follow(path: &Path) -> std::io::Result<File> {
@@ -356,10 +394,14 @@ fn open_regular_file_no_follow(path: &Path) -> std::io::Result<File> {
 fn digest_file(path: &Path) -> Result<String, RunnerError> {
     let mut file = open_regular_file_no_follow(path)
         .map_err(|e| RunnerError::Backend(format!("cannot safely read artifact: {e}")))?;
+    digest_reader(&mut file)
+}
+
+fn digest_reader(reader: &mut impl Read) -> Result<String, RunnerError> {
     let mut hasher = Sha256::new();
     let mut buffer = [0u8; 64 * 1024];
     loop {
-        let count = file
+        let count = reader
             .read(&mut buffer)
             .map_err(|e| RunnerError::Backend(format!("cannot hash artifact: {e}")))?;
         if count == 0 {
@@ -547,7 +589,7 @@ mod tests {
         #[cfg(unix)]
         std::os::unix::fs::symlink(root.join("outside"), source.join("link")).unwrap();
         #[cfg(unix)]
-        assert!(checked_source(&source.canonicalize().unwrap(), Path::new("link")).is_err());
+        assert!(open_file_beneath(&source.canonicalize().unwrap(), Path::new("link")).is_err());
         fs::remove_dir_all(root).unwrap();
     }
 }
