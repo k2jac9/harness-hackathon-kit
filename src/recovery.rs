@@ -439,10 +439,14 @@ mod tests {
         let name = container_name("cleanup-retry");
         registry.register_launch("cleanup-retry", &name).unwrap();
         let staging = std::env::temp_dir().join(format!(
-            "harness-recovery-missing-root-{}-{}",
+            "harness-recovery-invalid-root-{}-{}",
             std::process::id(),
             NEXT_ID.fetch_add(1, Ordering::Relaxed)
         ));
+        std::fs::create_dir_all(&staging).unwrap();
+        let execution_dir = staging.join(expected_execution_digest("cleanup-retry"));
+        // A regular file at the expected directory path must fail cleanup.
+        std::fs::write(&execution_dir, b"not a directory").unwrap();
 
         let first =
             recover_with_admin_and_cleanup(&FakeAdmin::default(), &registry, Some(&staging))
