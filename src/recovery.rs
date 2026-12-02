@@ -458,7 +458,7 @@ mod tests {
 
         let report = recover_with_admin(&admin, &registry).unwrap();
         assert_eq!(report.unresolved.len(), 1);
-        assert!(report.unresolved[0].contains("still alive"));
+        assert!(report.unresolved[0].contains("alive or its owner PID is unknown"));
         assert!(admin.removed.lock().unwrap().is_empty());
         assert_eq!(registry.unresolved().unwrap().len(), 1);
     }
