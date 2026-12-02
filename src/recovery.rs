@@ -146,7 +146,10 @@ mod tests {
     use crate::execution_registry::ExecutionState;
     use std::{
         collections::HashSet,
-        sync::{atomic::{AtomicUsize, Ordering}, Mutex},
+        sync::{
+            atomic::{AtomicUsize, Ordering},
+            Mutex,
+        },
     };
 
     #[derive(Default)]
@@ -190,7 +193,11 @@ mod tests {
         registry.register_launch("b", CONTAINER_B).unwrap();
         let admin = FakeAdmin::default();
         admin.existing.lock().unwrap().insert(CONTAINER_A.into());
-        admin.existing.lock().unwrap().insert("unowned-container".into());
+        admin
+            .existing
+            .lock()
+            .unwrap()
+            .insert("unowned-container".into());
 
         let report = recover_with_admin(&admin, &registry).unwrap();
         assert_eq!(report.reconciled, 1);
@@ -200,9 +207,16 @@ mod tests {
             admin.removed.lock().unwrap().as_slice(),
             &[CONTAINER_A.to_string()]
         );
-        assert!(admin.existing.lock().unwrap().contains("unowned-container"));
+        assert!(admin
+            .existing
+            .lock()
+            .unwrap()
+            .contains("unowned-container"));
         assert!(registry.unresolved().unwrap().is_empty());
-        assert_eq!(registry.get("a").unwrap().unwrap().state, ExecutionState::Failed);
+        assert_eq!(
+            registry.get("a").unwrap().unwrap().state,
+            ExecutionState::Failed
+        );
     }
 
     #[test]
