@@ -181,10 +181,46 @@ fn valid_immutable_id(value: &str) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
-fn owner_process_is_alive(pid: u32) -> bool {
-    // PID 0 represents a legacy registry row whose owner was not recorded.
-    // Treat unknown ownership as live so automatic recovery cannot guess.
-    pid == 0 || Path::new("/proc").join(pid.to_string()).is_dir()
+fn owner_process_is_alive(record: &ExecutionRecord) -> bool {
+    // PID 0 and legacy rows without process-start identity are ambiguous.
+    // Fail closed whenever a process with that PID could still be the owner.
+    let pid = record.owner_pid;
+    if pid == 0 {
+        return true;
+    }
+
+    let stat = match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+        Ok(stat) => stat,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return false,
+        Err(_) => return true,
+    };
+    let Some(close) = stat.rfind(')') else {
+        return true;
+    };
+    let fields: Vec<_> = stat[close + 1..].split_whitespace().collect();
+    let Some(state) = fields.first() else {
+        return true;
+    };
+    if *state == "Z" || *state == "X" {
+        return false;
+    }
+    let current_start = fields.get(19).and_then(|value| value.parse::<u64>().ok());
+    let (Some(expected_start), Some(expected_boot)) =
+        (record.owner_start_time_ticks, record.owner_boot_id.as_deref())
+    else {
+        return true;
+    };
+    let current_boot = match std::fs::read_to_string("/proc/sys/kernel/random/boot_id") {
+        Ok(value) => value.trim().to_owned(),
+        Err(_) => return true,
+    };
+    if current_boot != expected_boot {
+        return false;
+    }
+    match current_start {
+        Some(start) => start == expected_start,
+        None => true,
+    }
 }
 
 fn reconcile_record(
@@ -195,7 +231,7 @@ fn reconcile_record(
 ) -> Result<bool, String> {
     // Do not sweep a live worker. Recovery is intended for orphaned records
     // after the owning runner process has exited.
-    if owner_process_is_alive(record.owner_pid) {
+    if owner_process_is_alive(record) {
         return Err(format!(
             "runner process {} is alive or its owner PID is unknown; recovery is only safe after ownership is verified",
             record.owner_pid
@@ -273,6 +309,9 @@ fn recover_with_admin_and_cleanup(
     registry: &ExecutionRegistry,
     staging_root: Option<&Path>,
 ) -> Result<RecoveryReport, String> {
+    // flock is released by the kernel if this process crashes or is killed.
+    // Never let two sweepers race container reconciliation or artifact cleanup.
+    let _recovery_lock = registry.acquire_recovery_lock()?;
     let records = registry.unresolved()?;
     let mut report = RecoveryReport::default();
     for record in records {
@@ -442,6 +481,16 @@ mod tests {
         assert!(admin.removed.lock().unwrap().is_empty());
         assert_eq!(registry.unresolved().unwrap().len(), 1);
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn process_start_identity_detects_pid_reuse() {
+        let registry = registry();
+        let name = container_name("pid-reuse");
+        let mut record = registry.register_launch("pid-reuse", &name).unwrap();
+        assert!(owner_process_is_alive(&record));
+        record.owner_start_time_ticks = record.owner_start_time_ticks.map(|ticks| ticks.saturating_add(1));
+        assert!(!owner_process_is_alive(&record));
     }
 
     #[test]
