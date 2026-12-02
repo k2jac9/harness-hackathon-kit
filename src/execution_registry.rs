@@ -131,18 +131,25 @@ impl ExecutionRegistry {
         if !valid_name {
             return Err("container name is not a canonical Harness Arena name".into());
         }
+        let expected = Self::container_name_for(execution_id)?;
+        if container_name != expected {
+            return Err("container name does not match the execution ID".into());
+        }
+        Ok(())
+    }
+
+    pub fn container_name_for(execution_id: &str) -> Result<String, String> {
+        if execution_id.trim().is_empty() || execution_id.len() > 256 {
+            return Err("execution ID must be non-empty and at most 256 bytes".into());
+        }
         let digest = Sha256::digest(execution_id.as_bytes());
-        let expected = format!(
+        Ok(format!(
             "harness-{}",
             digest[..12]
                 .iter()
                 .map(|byte| format!("{byte:02x}"))
                 .collect::<String>()
-        );
-        if container_name != expected {
-            return Err("container name does not match the execution ID".into());
-        }
-        Ok(())
+        ))
     }
 
     fn decode(row: &rusqlite::Row<'_>) -> rusqlite::Result<ExecutionRecord> {
