@@ -184,7 +184,7 @@ fn read_pipe(pipe: impl Read, limit: usize) -> std::io::Result<Vec<u8>> {
 }
 
 /// Capture bounded output and enforce a wall-clock deadline for host tools.
-fn bounded_output(command: &mut Command, max_output: usize) -> Result<Output, String> {
+pub(crate) fn bounded_output(command: &mut Command, max_output: usize) -> Result<Output, String> {
     bounded_output_with_timeout(command, max_output, Duration::from_secs(10))
 }
 
