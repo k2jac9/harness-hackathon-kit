@@ -411,13 +411,18 @@ mod tests {
 
     #[test]
     fn recovery_skips_legacy_records_with_unknown_owner_pid() {
-        let registry = registry();
+        let path = std::env::temp_dir().join(format!(
+            "harness-recovery-unknown-owner-{}-{}.sqlite",
+            std::process::id(),
+            NEXT_ID.fetch_add(1, Ordering::Relaxed)
+        ));
+        let registry = ExecutionRegistry::open(&path).unwrap();
         let name = container_name("unknown-owner");
         registry
             .register_launch_for_pid("unknown-owner", &name, u32::MAX)
             .unwrap();
         // Simulate a record upgraded from a schema that did not store an owner.
-        let connection = rusqlite::Connection::open(&registry.path).unwrap();
+        let connection = rusqlite::Connection::open(&path).unwrap();
         connection
             .execute(
                 "UPDATE executions SET owner_pid = 0 WHERE execution_id = ?1",
@@ -436,6 +441,7 @@ mod tests {
         assert!(report.unresolved[0].contains("unknown"));
         assert!(admin.removed.lock().unwrap().is_empty());
         assert_eq!(registry.unresolved().unwrap().len(), 1);
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]
