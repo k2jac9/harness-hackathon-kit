@@ -30,4 +30,20 @@ cargo run --quiet -- runner stage-plan \
   /usr/bin/runsc \
   /etc/harness-arena/seccomp.json
 
+echo "==> Artifact cleanup CLI smoke test"
+cargo run --quiet -- runner cleanup-artifacts "$STAGING_DIR" artifact-staging-example
+
+echo "==> Experimental runner requires explicit opt-in"
+if env HARNESS_ARENA_ENABLE_EXPERIMENTAL_RUNNER=0 cargo run --quiet -- runner execute \
+  "$ROOT/examples/execution/no-input-spec.json" \
+  "$ROOT/examples/artifacts" \
+  "$STAGING_DIR" \
+  /usr/bin/podman \
+  /usr/bin/runsc \
+  /etc/harness-arena/seccomp.json \
+  "$STAGING_DIR/executions.sqlite" >/dev/null 2>&1; then
+  echo "error: experimental runner accepted a disabled opt-in" >&2
+  exit 1
+fi
+
 echo "All verification gates passed."
