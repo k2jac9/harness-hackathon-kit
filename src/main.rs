@@ -4,10 +4,10 @@ mod cgroup_v2;
 mod coordination;
 mod event_log;
 #[allow(dead_code)]
+mod execution_registry;
+#[allow(dead_code)]
 mod execution_runner;
 mod host_preflight;
-#[allow(dead_code)]
-mod execution_registry;
 #[allow(dead_code)]
 mod output_capture;
 #[allow(dead_code)]
