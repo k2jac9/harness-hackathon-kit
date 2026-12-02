@@ -52,3 +52,18 @@ The log sanitizer is only a convenience. It cannot reliably detect every secret 
 ## License
 
 No open-source license has been applied yet. Public visibility does not itself grant permission to reuse, modify, or redistribute this repository. Choose a license deliberately before inviting external reuse.
+
+
+## Execution lifecycle durability
+
+The local execution registry persists launch intent, deterministic container ownership, state transitions, timestamps, and terminal outcomes in SQLite WAL with full synchronous durability. The `execute_registered` supervisor entry point writes the record before attempting launch and leaves ambiguous failures unresolved for reconciliation. The registry is local-host state; do not share its SQLite file across Cloud Run instances.
+
+Run the bounded recovery sweep explicitly after a host restart or interrupted worker:
+
+```bash
+cargo run -- runner recover .harness-arena/executions.sqlite /usr/bin/podman 2000
+```
+
+Recovery considers only container names present in unresolved registry records, force-removes those containers, verifies absence, and records a failed terminal outcome because the original exit status cannot be trusted after interruption. Missing containers are reconciled as failed launch intents. Containers not present in the registry are never enumerated or removed. The command reports records it could not safely reconcile and exits non-zero in that case.
+
+This is an operator-invoked recovery primitive, not yet an automatically supervised daemon. The real Podman + gVisor execution path remains disabled pending compatible-host integration tests and end-to-end security verification.
