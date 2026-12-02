@@ -148,7 +148,7 @@ Before dispatch, `execute_isolated` validates the specification and requires the
 cargo run -- runner plan examples/execution/no-input-spec.json /usr/bin/podman /usr/bin/runsc /etc/harness-arena/seccomp.json
 ```
 
-The plan includes digest-pinned local images, gVisor OCI runtime selection, gVisor network isolation and OCI seccomp, Podman network denial, read-only root filesystem, non-root UID/GID, automatic user namespace, dropped capabilities, no-new-privileges, CPU/memory/PID limits, and a wall-time timeout. Environment values are redacted in CLI output. The plan command does not execute workloads or probe the host. Artifact staging and a standalone bounded process-supervision primitive now exist. The supervisor can enforce a wall-clock deadline, share one stdout/stderr retention budget, and request container termination by its explicit name. It is not yet connected to a CLI or an enabled execution backend. Authoritative cgroup measurements, host preflight, verified cleanup semantics, and an audited production dispatch path remain outstanding. Do not treat this plan as a production backend or pass untrusted workloads to it.
+The plan includes digest-pinned local images, gVisor OCI runtime selection, gVisor network isolation and OCI seccomp, Podman network denial, read-only root filesystem, non-root UID/GID, automatic user namespace, dropped capabilities, no-new-privileges, CPU/memory/PID limits, and a wall-time timeout. Environment values are redacted in CLI output. The plan command does not execute workloads or probe the host. Artifact staging, bounded process supervision, host preflight, durable execution records, ownership-verified termination, and retryable artifact cleanup are now connected through an experimental local Podman + gVisor backend. The backend is exposed through an explicitly opt-in CLI command, but remains untrusted for production execution until compatible-host integration testing and adversarial security verification are complete. Its capability declarations reflect requested runtime configuration and host preflight checks; they are not cryptographic attestation.
 
 **Important security boundary:** capability declarations are assertions made by a backend implementation, not cryptographic proof that it enforces isolation. This repository does not yet include a production sandbox backend. Do not run untrusted code until a backend has been implemented and independently tested against host escape, privilege escalation, resource exhaustion, filesystem access, namespace isolation, seccomp enforcement, and network egress. Suitable deployment candidates include a hardened rootless container runtime, gVisor, or a dedicated managed execution service. The coordinator must never mount a host container socket or execute agent-provided shell strings.
 
@@ -184,7 +184,7 @@ The `output_capture` module provides concurrent stdout/stderr readers that share
 
 ### Supervised Podman process primitive
 
-The `process_supervisor` module starts the prepared Podman command directly (no shell), injects only the declared environment entries, captures stdout and stderr on separate reader threads, and applies one shared retained-output budget. It monitors the wall-time deadline and uses the plan's explicit container name with `podman kill` when a live workload exceeds a limit. A failed termination request is surfaced as an error; it is never reported as a confirmed stop. The supervisor is currently a library primitive covered by CI tests, not a public execution command or a production `ExecutionBackend`. It does not yet discover the actual container cgroup, collect authoritative measurements, or run host preflight. The production capability gate therefore remains closed.
+The `process_supervisor` module starts the prepared Podman command directly (no shell), injects only the declared environment entries, captures stdout and stderr on separate reader threads, and applies one shared retained-output budget. It monitors the wall-time deadline and uses the plan's explicit container name with `podman kill` when a live workload exceeds a limit. A failed termination request is surfaced as an error; it is never reported as a confirmed stop. The supervisor is currently a library primitive covered by CI tests, not a public execution command or a production `ExecutionBackend`. It does not yet discover the actual container cgroup, collect authoritative measurements, or run host preflight. The generic capability gate remains fail-closed for backends that do not advertise every required control. The only concrete backend is currently experimental and local-only; it is not a production security boundary.
 
 
 ### Linux host preflight and container cgroup discovery
@@ -217,7 +217,7 @@ The Podman supervisor converts its bounded stdout/stderr capture and last succes
 
 When a real `podman run` client exits, the supervisor inspects the named container. A stopped or already-removed container is reconciled as complete; a still-running container is terminated and its stopped/removed state must be confirmed. An ambiguous inspect result is treated as unresolved. This protects the result boundary against a Podman client exiting independently of the container lifecycle.
 
-This reconciliation is a local synchronous safeguard, not yet a durable orphan sweeper: a host crash, machine restart, or supervisor process kill can occur before cleanup completes. A future worker daemon should persist execution/container identity before launch and run startup plus periodic orphan reconciliation. The current supervisor is still not exposed as a production execution backend, and live Podman/gVisor integration tests remain a release gate.
+This reconciliation is a local synchronous safeguard. The durable execution registry now persists launch intent and deterministic container identity before workload launch. The explicit recovery command can later reconcile unresolved records, verify ownership labels, terminate only registered containers by immutable ID, and retry staged-artifact cleanup. Recovery is still an operator-invoked bounded CLI operation, not an automatically supervised daemon; a host crash can leave a container until the recovery command or a service supervisor runs it. Live Podman/gVisor integration and adversarial tests remain release gates.
 
 
 ## Durable execution records and recovery
@@ -239,3 +239,39 @@ cargo run -- runner recover .harness-arena/executions.sqlite /usr/bin/podman 200
 Recovery reads only unresolved registry entries, validates each persisted container name against the Harness Arena naming scheme, checks existence, force-removes owned containers, verifies they are gone, and marks interrupted work failed. If the container is still present, Podman cannot be controlled, or absence cannot be confirmed, the record remains unresolved and the command exits non-zero. Unregistered containers are not enumerated or touched.
 
 Recovery is currently an explicit bounded CLI operation, not a continuously running daemon or automatic startup hook. A host crash can therefore leave containers until the operator or service supervisor runs recovery. The recovery command intentionally does not infer success from a missing container: an interrupted execution has no trustworthy exit status or evidence. SQLite remains unsuitable as shared state across multiple Cloud Run instances; a future multi-host deployment needs a transactional shared database such as Cloud SQL/PostgreSQL.
+
+
+## Experimental local execution and release gate
+
+The local Podman + gVisor backend is exposed as an explicitly opt-in command:
+
+```bash
+HARNESS_ARENA_ENABLE_EXPERIMENTAL_RUNNER=1 cargo run -- runner execute \
+  <execution-spec.json> \
+  <artifact-source-root> \
+  <staging-root> \
+  <podman-absolute-path> \
+  <runsc-absolute-path> \
+  <seccomp-profile> \
+  <registry.sqlite>
+```
+
+Before execution, the command validates the spec and runs host preflight. The backend requires the exact digest-pinned OCI image to already exist locally; it will not pull images. Artifact inputs are staged from the trusted source root, digest-verified, and mounted read-only. The execution registry commits launch intent and tracks the lifecycle. Containers receive a management label and a full SHA-256 execution-identity label. The supervisor checks those labels before termination and signals the immutable container ID after verification. Staged files are removed only after container termination is confirmed. If execution or cleanup becomes ambiguous, the registry record remains unresolved.
+
+The manual integration smoke test is:
+
+```bash
+TEST_IMAGE='registry.example/test@sha256:<64-lowercase-hex-digest>' \
+  bash scripts/integration-podman-runsc.sh
+```
+
+The image must already be present locally and contain `/bin/true`. The script checks host preflight, executes that minimal workload, and runs an idempotent recovery sweep. It is intentionally not part of ordinary CI because hosted CI does not provide the same rootless Podman + gVisor host configuration.
+
+Recovery and cleanup commands:
+
+```bash
+cargo run -- runner recover <registry.sqlite> <podman-absolute-path> <timeout-ms> [staging-root]
+cargo run -- runner cleanup-artifacts <staging-root> <execution-id>
+```
+
+**This is not production-ready.** Host preflight is a readiness check, not a sandbox attestation. CI validates code paths and mocks, not kernel isolation. A compatible Linux host must still pass runtime integration tests for normal exit, timeout, output overflow, memory pressure, process exhaustion, network denial, filesystem confinement, cgroup measurement fidelity, and crash recovery. Independent security review is required before untrusted workloads are accepted. SQLite remains a single-host registry; multi-host deployment requires transactional shared state such as Cloud SQL/PostgreSQL and durable artifact storage.
