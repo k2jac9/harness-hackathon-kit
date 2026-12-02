@@ -163,18 +163,14 @@ pub fn stage_inputs(
 /// Remove the private staging directory for one execution. The directory
 /// name is derived from the execution ID, and symlink or path-boundary changes
 /// are rejected. Returns false when no staging directory exists.
-pub fn cleanup_execution(
-    staging_root: &Path,
-    execution_id: &str,
-) -> Result<bool, RunnerError> {
+pub fn cleanup_execution(staging_root: &Path, execution_id: &str) -> Result<bool, RunnerError> {
     if execution_id.trim().is_empty() || execution_id.len() > 256 {
         return Err(RunnerError::InvalidSpec(
             "execution ID must be non-empty and at most 256 bytes".into(),
         ));
     }
-    let root_metadata = fs::symlink_metadata(staging_root).map_err(|error| {
-        RunnerError::Backend(format!("cannot inspect staging root: {error}"))
-    })?;
+    let root_metadata = fs::symlink_metadata(staging_root)
+        .map_err(|error| RunnerError::Backend(format!("cannot inspect staging root: {error}")))?;
     if root_metadata.file_type().is_symlink() || !root_metadata.is_dir() {
         return Err(RunnerError::InvalidSpec(
             "staging root must be a real directory, not a symlink".into(),
@@ -199,15 +195,18 @@ pub fn cleanup_execution(
         ));
     }
     let canonical_dir = expected_dir.canonicalize().map_err(|error| {
-        RunnerError::Backend(format!("cannot resolve execution staging directory: {error}"))
+        RunnerError::Backend(format!(
+            "cannot resolve execution staging directory: {error}"
+        ))
     })?;
     if canonical_dir != expected_dir || !canonical_dir.starts_with(&canonical_root) {
         return Err(RunnerError::InvalidSpec(
             "execution staging directory escaped the trusted staging root".into(),
         ));
     }
-    fs::remove_dir_all(&canonical_dir)
-        .map_err(|error| RunnerError::Backend(format!("cannot clean execution artifacts: {error}")))?;
+    fs::remove_dir_all(&canonical_dir).map_err(|error| {
+        RunnerError::Backend(format!("cannot clean execution artifacts: {error}"))
+    })?;
     Ok(true)
 }
 
@@ -380,7 +379,9 @@ mod tests {
         let staging = root.join("staging");
         fs::create_dir_all(staging.join(execution_key("artifact-test"))).unwrap();
         fs::write(
-            staging.join(execution_key("artifact-test")).join("input.blob"),
+            staging
+                .join(execution_key("artifact-test"))
+                .join("input.blob"),
             b"payload",
         )
         .unwrap();
@@ -401,8 +402,7 @@ mod tests {
         let outside = root.join("outside");
         fs::create_dir_all(&outside).unwrap();
         fs::write(outside.join("keep.txt"), b"keep").unwrap();
-        std::os::unix::fs::symlink(&outside, staging.join(execution_key("artifact-test")))
-            .unwrap();
+        std::os::unix::fs::symlink(&outside, staging.join(execution_key("artifact-test"))).unwrap();
 
         assert!(cleanup_execution(&staging, "artifact-test").is_err());
         assert_eq!(fs::read(outside.join("keep.txt")).unwrap(), b"keep");
