@@ -146,7 +146,7 @@ mod tests {
     use crate::execution_registry::ExecutionState;
     use std::{
         collections::HashSet,
-        sync::{Arc, Mutex},
+        sync::{atomic::{AtomicUsize, Ordering}, Mutex},
     };
 
     #[derive(Default)]
@@ -167,11 +167,13 @@ mod tests {
         }
     }
 
+    static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
+
     fn registry() -> ExecutionRegistry {
         let path = std::env::temp_dir().join(format!(
             "harness-recovery-{}-{}.sqlite",
             std::process::id(),
-            Arc::strong_count(&Arc::new(()))
+            NEXT_ID.fetch_add(1, Ordering::Relaxed)
         ));
         let _ = std::fs::remove_file(&path);
         ExecutionRegistry::open(path).unwrap()
