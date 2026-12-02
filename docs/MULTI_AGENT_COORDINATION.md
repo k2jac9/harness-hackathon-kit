@@ -76,7 +76,12 @@ cargo run -- workflow db-replay "$WORKFLOW" "$DB"
 
 SQLite claims and lease updates are atomic across processes sharing the same database file on a supported local filesystem. This is still a single-host coordination backend, not a distributed multi-host service. SQLite should not be placed on an arbitrary network filesystem. For multi-host execution, move the coordinator to a managed transactional database and add authenticated worker identities and server-side authorization.
 
-**Current storage boundary:** this is a local, single-writer JSONL log. It is not a multi-process transactional store, a cryptographically tamper-evident ledger, or a remote database. Evidence references are recorded but not fetched or independently verified. Do not share one event file between concurrent workers. A future hosted coordinator should move persistence behind a transactional store and use atomic claims/leases.
+**Current storage boundary:** two local persistence backends are available, with different concurrency guarantees:
+
+- **JSONL event log:** append-only through the CLI and suitable for single-process workflows. It is not safe for concurrent writers and does not provide transactional multi-process claims.
+- **SQLite workflow store:** uses `BEGIN IMMEDIATE`, WAL mode, full synchronous durability, and five-minute leases to serialize state transitions across local processes sharing a supported local filesystem. This is a single-host backend, not a distributed multi-host coordinator. Do not place the database on an arbitrary network filesystem.
+
+Neither backend is a cryptographically tamper-evident ledger. Evidence references are recorded but are not fetched or independently verified by the coordination store. A hosted multi-host coordinator still requires a managed transactional database, authenticated worker identities, server-side authorization, and independently verified artifact storage.
 
 ## Coordination safety rules
 
