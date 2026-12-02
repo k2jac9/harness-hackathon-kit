@@ -340,7 +340,9 @@ fn checked_source(root: &Path, relative: &Path) -> Result<PathBuf, RunnerError> 
 
 fn open_regular_file_no_follow(path: &Path) -> std::io::Result<File> {
     let mut options = OpenOptions::new();
-    options.read(true).custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW);
+    options
+        .read(true)
+        .custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW);
     let file = options.open(path)?;
     if !file.metadata()?.is_file() {
         return Err(std::io::Error::new(
