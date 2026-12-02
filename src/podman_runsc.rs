@@ -278,6 +278,24 @@ mod tests {
         assert_eq!(plan.args.last().unwrap(), "--suite");
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn sanitize_removes_remote_and_config_overrides_from_host_commands() {
+        let mut command = Command::new("/bin/sh");
+        command
+            .args([
+                "-c",
+                "/usr/bin/printenv CONTAINER_HOST; /usr/bin/printenv DOCKER_HOST; /usr/bin/printenv CONTAINERS_CONF",
+            ])
+            .env("CONTAINER_HOST", "tcp://untrusted.example")
+            .env("DOCKER_HOST", "unix:///tmp/remote.sock")
+            .env("CONTAINERS_CONF", "/tmp/untrusted-containers.conf");
+        sanitize_podman_command(&mut command);
+        let output = command.output().unwrap();
+        assert!(output.status.success());
+        assert!(output.stdout.is_empty());
+    }
+
     #[test]
     fn refuses_relative_runtime_and_seccomp_paths() {
         assert!(build_plan(
