@@ -392,14 +392,16 @@ mod tests {
 
     #[test]
     fn leaves_record_unresolved_when_container_remains() {
-        struct StubbornAdmin(ContainerIdentity);
+        struct StubbornAdmin {
+            name: String,
+            identity: ContainerIdentity,
+        }
         impl ContainerAdmin for StubbornAdmin {
             fn exists(&self, locator: &str) -> Result<bool, String> {
-                Ok(locator == "harness-aaaaaaaaaaaaaaaaaaaaaaaa"
-                    || locator == self.0.id)
+                Ok(locator == self.name || locator == self.identity.id)
             }
             fn inspect(&self, _: &str) -> Result<ContainerIdentity, String> {
-                Ok(self.0.clone())
+                Ok(self.identity.clone())
             }
             fn force_remove(&self, _: &str) -> Result<(), String> {
                 Ok(())
@@ -409,7 +411,10 @@ mod tests {
         let registry = registry();
         let name = container_name("stuck");
         registry.register_launch("stuck", &name).unwrap();
-        let admin = StubbornAdmin(identity("stuck", 'c'));
+        let admin = StubbornAdmin {
+            name,
+            identity: identity("stuck", 'c'),
+        };
         let report = recover_with_admin(&admin, &registry).unwrap();
         assert_eq!(report.unresolved.len(), 1);
         assert_eq!(registry.unresolved().unwrap().len(), 1);
