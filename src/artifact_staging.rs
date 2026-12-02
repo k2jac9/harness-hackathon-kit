@@ -606,9 +606,20 @@ mod tests {
         fs::create_dir_all(&source).unwrap();
         fs::write(root.join("outside"), b"no").unwrap();
         #[cfg(unix)]
-        std::os::unix::fs::symlink(root.join("outside"), source.join("link")).unwrap();
-        #[cfg(unix)]
-        assert!(open_file_beneath(&source.canonicalize().unwrap(), Path::new("link")).is_err());
+        {
+            std::os::unix::fs::symlink(root.join("outside"), source.join("link")).unwrap();
+            assert!(open_file_beneath(&source.canonicalize().unwrap(), Path::new("link")).is_err());
+
+            let real_dir = root.join("real-dir");
+            fs::create_dir_all(&real_dir).unwrap();
+            fs::write(real_dir.join("data.bin"), b"outside").unwrap();
+            std::os::unix::fs::symlink(&real_dir, source.join("linked-dir")).unwrap();
+            assert!(open_file_beneath(
+                &source.canonicalize().unwrap(),
+                Path::new("linked-dir/data.bin")
+            )
+            .is_err());
+        }
         fs::remove_dir_all(root).unwrap();
     }
 }
