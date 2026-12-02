@@ -7,6 +7,8 @@ mod event_log;
 mod execution_runner;
 mod host_preflight;
 #[allow(dead_code)]
+mod execution_registry;
+#[allow(dead_code)]
 mod output_capture;
 mod podman_runsc;
 #[allow(dead_code)]
