@@ -69,6 +69,63 @@ impl SupervisedProcessResult {
     }
 }
 
+/// Execute only after a durable launch-intent record has been committed.
+/// On supervisor errors the record remains unresolved for startup recovery;
+/// it is never marked terminal unless container termination was confirmed.
+pub fn execute_registered(
+    plan: &PodmanRunscPlan,
+    wall_time_ms: u64,
+    max_output_bytes: u64,
+    registry: &crate::execution_registry::ExecutionRegistry,
+    execution_id: &str,
+) -> Result<ExecutionResult, RunnerError> {
+    registry
+        .register_launch(execution_id, &plan.container_name)
+        .map_err(RunnerError::Backend)?;
+    registry
+        .mark_running(execution_id)
+        .map_err(RunnerError::Backend)?;
+
+    let supervised = match execute(plan, wall_time_ms, max_output_bytes) {
+        Ok(result) => result,
+        Err(error) => {
+            // Do not mark this failed: an error can occur while container
+            // cleanup is unresolved. Recovery must inspect the owned name.
+            let _ = registry.mark_terminating(execution_id);
+            return Err(error);
+        }
+    };
+
+    if !supervised.container_termination_confirmed {
+        let _ = registry.mark_terminating(execution_id);
+        return Err(RunnerError::Backend(
+            "container termination is unresolved; execution remains recoverable".into(),
+        ));
+    }
+
+    let succeeded = supervised.exit_code == Some(0)
+        && !supervised.timed_out
+        && !supervised.output_limit_exceeded;
+    let exit_code = supervised.exit_code;
+    let failure_reason = if supervised.timed_out {
+        Some("execution deadline exceeded".to_string())
+    } else if supervised.output_limit_exceeded {
+        Some("combined stdout/stderr output limit exceeded".to_string())
+    } else if exit_code != Some(0) {
+        Some(format!("workload exited with status {exit_code:?}"))
+    } else {
+        None
+    };
+
+    let result = supervised
+        .into_execution_result(execution_id.to_string())
+        .map_err(|error| RunnerError::Backend(error.to_string()))?;
+    registry
+        .mark_terminal(execution_id, succeeded, exit_code, failure_reason.as_deref())
+        .map_err(RunnerError::Backend)?;
+    Ok(result)
+}
+
 pub fn execute(
     plan: &PodmanRunscPlan,
     wall_time_ms: u64,
