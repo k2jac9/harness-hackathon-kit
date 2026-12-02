@@ -293,7 +293,7 @@ mod tests {
         sanitize_podman_command(&mut command);
         let output = command.output().unwrap();
         assert!(output.status.success());
-        assert_eq!(output.stdout, b"unset\\nunset\\nunset\\n");
+        assert_eq!(output.stdout, b"unset\nunset\nunset\n");
     }
 
     #[test]
