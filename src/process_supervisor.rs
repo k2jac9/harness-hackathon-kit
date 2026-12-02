@@ -3,7 +3,7 @@ use crate::{
     cgroup_v2::CgroupV2Snapshot,
     execution_runner::{ExecutionMeasurements, ExecutionResult, ExecutionSpec, RunnerError},
     output_capture::{capture_stream, CapturedStream, OutputBudget},
-    podman_runsc::PodmanRunscPlan,
+    podman_runsc::{self, PodmanRunscPlan},
 };
 use sha2::{Digest, Sha256};
 use std::{
