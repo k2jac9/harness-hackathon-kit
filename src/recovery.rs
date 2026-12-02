@@ -143,6 +143,7 @@ fn recover_with_admin(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sha2::{Digest, Sha256};
     use crate::execution_registry::ExecutionState;
     use std::{
         collections::HashSet,
@@ -182,17 +183,27 @@ mod tests {
         ExecutionRegistry::open(path).unwrap()
     }
 
-    const CONTAINER_A: &str = "harness-aaaaaaaaaaaaaaaaaaaaaaaa";
-    const CONTAINER_B: &str = "harness-bbbbbbbbbbbbbbbbbbbbbbbb";
+    fn container_name(execution_id: &str) -> String {
+        let digest = Sha256::digest(execution_id.as_bytes());
+        format!(
+            "harness-{}",
+            digest[..12]
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>()
+        )
+    }
 
     #[test]
     fn removes_only_registry_owned_unresolved_containers() {
         let registry = registry();
-        registry.register_launch("a", CONTAINER_A).unwrap();
+        let container_a = container_name("a");
+        registry.register_launch("a", &container_a).unwrap();
         registry.mark_running("a").unwrap();
-        registry.register_launch("b", CONTAINER_B).unwrap();
+        let container_b = container_name("b");
+        registry.register_launch("b", &container_b).unwrap();
         let admin = FakeAdmin::default();
-        admin.existing.lock().unwrap().insert(CONTAINER_A.into());
+        admin.existing.lock().unwrap().insert(container_a.clone());
         admin
             .existing
             .lock()
@@ -205,7 +216,7 @@ mod tests {
         assert!(report.unresolved.is_empty());
         assert_eq!(
             admin.removed.lock().unwrap().as_slice(),
-            &[CONTAINER_A.to_string()]
+            &[container_a]
         );
         assert!(admin.existing.lock().unwrap().contains("unowned-container"));
         assert!(registry.unresolved().unwrap().is_empty());
@@ -228,7 +239,9 @@ mod tests {
         }
 
         let registry = registry();
-        registry.register_launch("stuck", CONTAINER_A).unwrap();
+        registry
+            .register_launch("stuck", &container_name("stuck"))
+            .unwrap();
         let report = recover_with_admin(&StubbornAdmin, &registry).unwrap();
         assert_eq!(report.unresolved.len(), 1);
         assert_eq!(registry.unresolved().unwrap().len(), 1);
