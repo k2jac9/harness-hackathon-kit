@@ -169,8 +169,15 @@ pub fn cleanup_execution(staging_root: &Path, execution_id: &str) -> Result<bool
             "execution ID must be non-empty and at most 256 bytes".into(),
         ));
     }
-    let root_metadata = fs::symlink_metadata(staging_root)
-        .map_err(|error| RunnerError::Backend(format!("cannot inspect staging root: {error}")))?;
+    let root_metadata = match fs::symlink_metadata(staging_root) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => {
+            return Err(RunnerError::Backend(format!(
+                "cannot inspect staging root: {error}"
+            )))
+        }
+    };
     if root_metadata.file_type().is_symlink() || !root_metadata.is_dir() {
         return Err(RunnerError::InvalidSpec(
             "staging root must be a real directory, not a symlink".into(),
