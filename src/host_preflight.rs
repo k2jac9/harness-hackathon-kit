@@ -201,6 +201,16 @@ pub(crate) fn read_seccomp_profile(path: &Path) -> Result<Value, String> {
     if !value.is_object() {
         return Err("seccomp profile must be a JSON object".into());
     }
+    let default_action = value.get("defaultAction").and_then(Value::as_str);
+    if !matches!(
+        default_action,
+        Some("SCMP_ACT_ERRNO" | "SCMP_ACT_KILL" | "SCMP_ACT_KILL_PROCESS" | "SCMP_ACT_TRAP")
+    ) {
+        return Err(
+            "seccomp profile defaultAction must deny unlisted syscalls (SCMP_ACT_ERRNO, SCMP_ACT_KILL, SCMP_ACT_KILL_PROCESS, or SCMP_ACT_TRAP)"
+                .into(),
+        );
+    }
     Ok(value)
 }
 
@@ -393,6 +403,29 @@ mod tests {
             std::os::unix::fs::symlink(&profile, &link).unwrap();
             assert!(read_seccomp_profile(&link).is_err());
         }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn seccomp_profile_rejects_permissive_or_missing_default_action() {
+        let root = std::env::temp_dir().join(format!(
+            "harness-seccomp-profile-{}-deny",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let profile = root.join("profile.json");
+
+        fs::write(&profile, br#"{"defaultAction":"SCMP_ACT_ALLOW"}"#).unwrap();
+        let permissive = read_seccomp_profile(&profile).unwrap_err();
+        assert!(permissive.contains("defaultAction must deny"));
+
+        fs::write(&profile, b"{}").unwrap();
+        let missing = read_seccomp_profile(&profile).unwrap_err();
+        assert!(missing.contains("defaultAction must deny"));
+
+        fs::write(&profile, br#"{"defaultAction":"SCMP_ACT_ERRNO"}"#).unwrap();
+        assert!(read_seccomp_profile(&profile).is_ok());
         fs::remove_dir_all(root).unwrap();
     }
 
