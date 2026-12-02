@@ -1,4 +1,5 @@
 use rusqlite::{params, Connection, OptionalExtension};
+use sha2::{Digest, Sha256};
 use std::{
     path::{Path, PathBuf},
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -129,6 +130,17 @@ impl ExecutionRegistry {
             });
         if !valid_name {
             return Err("container name is not a canonical Harness Arena name".into());
+        }
+        let digest = Sha256::digest(execution_id.as_bytes());
+        let expected = format!(
+            "harness-{}",
+            digest[..12]
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>()
+        );
+        if container_name != expected {
+            return Err("container name does not match the execution ID".into());
         }
         Ok(())
     }
@@ -337,6 +349,9 @@ mod tests {
             .is_err());
         assert!(registry
             .register_launch("exec-3", "harness-../../etc/passwd")
+            .is_err());
+        assert!(registry
+            .register_launch("exec-3", "harness-aaaaaaaaaaaaaaaaaaaaaaaa")
             .is_err());
     }
 
