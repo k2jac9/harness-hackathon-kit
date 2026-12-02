@@ -286,13 +286,9 @@ mod tests {
 
     impl ContainerAdmin for FakeAdmin {
         fn exists(&self, locator: &str) -> Result<bool, String> {
-            Ok(self.existing.lock().unwrap().contains_key(locator)
-                || self
-                    .existing
-                    .lock()
-                    .unwrap()
-                    .values()
-                    .any(|identity| identity.id == locator))
+            let existing = self.existing.lock().unwrap();
+            Ok(existing.contains_key(locator)
+                || existing.values().any(|identity| identity.id == locator))
         }
 
         fn inspect(&self, name: &str) -> Result<ContainerIdentity, String> {
