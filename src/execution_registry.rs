@@ -78,6 +78,28 @@ impl ExecutionRegistry {
             std::fs::create_dir_all(parent)
                 .map_err(|error| format!("{}: {error}", parent.display()))?;
         }
+        let mut database_options = OpenOptions::new();
+        database_options
+            .read(true)
+            .write(true)
+            .create(true)
+            .mode(0o600)
+            .custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW);
+        let database_file = database_options
+            .open(&path)
+            .map_err(|error| format!("open private execution registry {}: {error}", path.display()))?;
+        let database_metadata = database_file
+            .metadata()
+            .map_err(|error| format!("inspect execution registry: {error}"))?;
+        if !database_metadata.is_file()
+            || database_metadata.uid() != unsafe { libc::geteuid() }
+        {
+            return Err("execution registry must be a regular file owned by the runner user".into());
+        }
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
+            .map_err(|error| format!("secure execution registry permissions: {error}"))?;
+        drop(database_file);
+
         let registry = Self { path };
         let connection = registry.connect()?;
         connection
@@ -569,6 +591,31 @@ mod tests {
         assert_eq!(migrated.owner_pid, 0);
         assert_eq!(registry.unresolved().unwrap().len(), 1);
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn registry_database_is_private_and_rejects_symlink_paths() {
+        let root = std::env::temp_dir().join(format!(
+            "harness-registry-permissions-{}-{}",
+            std::process::id(),
+            NEXT_ID.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let database = root.join("executions.sqlite");
+        let registry = ExecutionRegistry::open(&database).unwrap();
+        let metadata = std::fs::metadata(&database).unwrap();
+        assert_eq!(metadata.mode() & 0o077, 0);
+        drop(registry);
+
+        #[cfg(unix)]
+        {
+            let target = root.join("real.sqlite");
+            let _ = Connection::open(&target).unwrap();
+            let link = root.join("linked.sqlite");
+            std::os::unix::fs::symlink(&target, &link).unwrap();
+            assert!(ExecutionRegistry::open(&link).is_err());
+        }
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
