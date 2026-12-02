@@ -177,7 +177,17 @@ fn read_pipe(pipe: impl Read, limit: usize) -> std::io::Result<Vec<u8>> {
 
 /// Capture bounded output and enforce a wall-clock deadline for host tools.
 fn bounded_output(command: &mut Command, max_output: usize) -> Result<Output, String> {
-    const TIMEOUT: Duration = Duration::from_secs(10);
+    bounded_output_with_timeout(command, max_output, Duration::from_secs(10))
+}
+
+fn bounded_output_with_timeout(
+    command: &mut Command,
+    max_output: usize,
+    timeout: Duration,
+) -> Result<Output, String> {
+    if max_output == 0 || timeout.is_zero() {
+        return Err("host command output limit and timeout must be positive".into());
+    }
     let mut child: Child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -198,7 +208,7 @@ fn bounded_output(command: &mut Command, max_output: usize) -> Result<Output, St
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
-            Ok(None) if started.elapsed() < TIMEOUT => {
+            Ok(None) if started.elapsed() < timeout => {
                 thread::sleep(Duration::from_millis(10));
             }
             Ok(None) => {
@@ -206,7 +216,7 @@ fn bounded_output(command: &mut Command, max_output: usize) -> Result<Output, St
                 let _ = child.wait();
                 let _ = stdout_reader.join();
                 let _ = stderr_reader.join();
-                return Err("host preflight command exceeded its 10-second deadline".into());
+                return Err("host preflight command exceeded its deadline".into());
             }
             Err(error) => {
                 let _ = child.kill();
@@ -313,6 +323,35 @@ mod tests {
     fn accepts_initial_host_user_namespace_for_rootless_podman() {
         assert_eq!(parse_map("0 0 4294967295"), Some((0, 0, 4294967295)));
         assert_eq!(parse_map("0 1000 65536"), Some((0, 1000, 65536)));
+    }
+
+    #[test]
+    fn bounded_output_rejects_excessive_stdout_and_stderr() {
+        let mut stdout = Command::new("/bin/sh");
+        stdout.args(["-c", "printf 123456"]);
+        assert!(bounded_output_with_timeout(&mut stdout, 4, Duration::from_secs(1)).is_err());
+
+        let mut stderr = Command::new("/bin/sh");
+        stderr.args(["-c", "printf 123456 >&2"]);
+        assert!(bounded_output_with_timeout(&mut stderr, 4, Duration::from_secs(1)).is_err());
+    }
+
+    #[test]
+    fn bounded_output_terminates_commands_after_deadline() {
+        let mut command = Command::new("/bin/sleep");
+        command.arg("2");
+        let started = Instant::now();
+        let error =
+            bounded_output_with_timeout(&mut command, 1024, Duration::from_millis(25)).unwrap_err();
+        assert!(error.contains("deadline"));
+        assert!(started.elapsed() < Duration::from_secs(1));
+    }
+
+    #[test]
+    fn bounded_output_rejects_zero_limits() {
+        let mut command = Command::new("/bin/true");
+        assert!(bounded_output_with_timeout(&mut command, 0, Duration::from_secs(1)).is_err());
+        assert!(bounded_output_with_timeout(&mut command, 1, Duration::ZERO).is_err());
     }
 
     #[test]
