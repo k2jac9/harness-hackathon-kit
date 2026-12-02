@@ -10,6 +10,7 @@ mod execution_runner;
 mod host_preflight;
 #[allow(dead_code)]
 mod output_capture;
+mod podman_backend;
 mod podman_runsc;
 #[allow(dead_code)]
 mod process_supervisor;
@@ -332,6 +333,61 @@ fn run() -> Result<(), String> {
                 serde_json::to_string_pretty(&progress).map_err(|error| error.to_string())?
             );
         }
+        Some("runner") if args.len() == 10 && args[2] == "execute" => {
+            if env::var("HARNESS_ARENA_ENABLE_EXPERIMENTAL_RUNNER").ok().as_deref() != Some("1") {
+                return Err(
+                    "local sandbox execution is experimental; set HARNESS_ARENA_ENABLE_EXPERIMENTAL_RUNNER=1 to explicitly enable it".into()
+                );
+            }
+            let spec: execution_runner::ExecutionSpec = read_json(&args[3])?;
+            execution_runner::validate_spec(&spec).map_err(|error| error.to_string())?;
+            let preflight = host_preflight::run(
+                Path::new(&args[6]),
+                Path::new(&args[7]),
+                Path::new(&args[8]),
+            );
+            let preflight_json = serde_json::json!({
+                "passed": preflight.passed(),
+                "checks": preflight.checks.iter().map(|check| serde_json::json!({
+                    "name": check.name,
+                    "passed": check.passed,
+                    "detail": check.detail
+                })).collect::<Vec<_>>()
+            });
+            if !preflight.passed() {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&preflight_json)
+                        .map_err(|error| error.to_string())?
+                );
+                return Err("host preflight failed; workload was not executed".into());
+            }
+            let registry = execution_registry::ExecutionRegistry::open(&args[9])?;
+            let backend = podman_backend::PodmanRunscBackend::new(
+                &args[6],
+                &args[7],
+                &args[8],
+                &args[4],
+                &args[5],
+                registry,
+                &preflight,
+            )
+            .map_err(|error| error.to_string())?;
+            let result = execution_runner::execute_isolated(&backend, &spec)
+                .map_err(|error| error.to_string())?;
+            let output = serde_json::json!({
+                "backend": "experimental-rootless-podman-gvisor",
+                "experimental": true,
+                "execution_performed": true,
+                "host_isolation_attested": false,
+                "preflight": preflight_json,
+                "result": result
+            });
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&output).map_err(|error| error.to_string())?
+            );
+        }
         Some("runner") if (args.len() == 6 || args.len() == 7) && args[2] == "recover" => {
             let timeout_ms = args[5]
                 .parse::<u64>()
@@ -522,7 +578,7 @@ fn run() -> Result<(), String> {
         }
         _ => {
             return Err(
-                "usage: harness-arena validate <challenge.json> | score <challenge.json> <result.json> | workflow validate <workflow.json> | workflow ready <workflow.json> [events.jsonl] | workflow replay <workflow.json> <events.jsonl> | workflow claim <workflow.json> <events.jsonl> <task_id> <agent_id> | workflow complete <workflow.json> <events.jsonl> <task_id> <agent_id> <evidence_ref...> | workflow fail <workflow.json> <events.jsonl> <task_id> <agent_id> <reason> | workflow db-ready <workflow.json> <db.sqlite> | db-replay <workflow.json> <db.sqlite> | db-claim <workflow.json> <db.sqlite> <task_id> <agent_id> | db-heartbeat <workflow.json> <db.sqlite> <task_id> <agent_id> | db-complete <workflow.json> <db.sqlite> <task_id> <agent_id> <evidence_ref...> | db-fail <workflow.json> <db.sqlite> <task_id> <agent_id> <reason> | adapter mock <request.json> | runner validate <execution-spec.json> | runner cgroup-snapshot <cgroup-v2-directory> | runner cgroup-container <podman-absolute-path> <container-name> | runner recover <registry.sqlite> <podman-absolute-path> <timeout-ms> [staging-root] | runner cleanup-artifacts <staging-root> <execution-id> | runner preflight <podman-absolute-path> <runsc-absolute-path> <seccomp-profile> | runner plan <execution-spec.json> <podman-absolute-path> <runsc-absolute-path> <seccomp-absolute-path> | runner stage-plan <execution-spec.json> <artifact-source-root> <staging-root> <podman-absolute-path> <runsc-absolute-path> <seccomp-absolute-path> | protocol validate-request <request.json> | protocol validate-response <request.json> <response.json>"
+                "usage: harness-arena validate <challenge.json> | score <challenge.json> <result.json> | workflow validate <workflow.json> | workflow ready <workflow.json> [events.jsonl] | workflow replay <workflow.json> <events.jsonl> | workflow claim <workflow.json> <events.jsonl> <task_id> <agent_id> | workflow complete <workflow.json> <events.jsonl> <task_id> <agent_id> <evidence_ref...> | workflow fail <workflow.json> <events.jsonl> <task_id> <agent_id> <reason> | workflow db-ready <workflow.json> <db.sqlite> | db-replay <workflow.json> <db.sqlite> | db-claim <workflow.json> <db.sqlite> <task_id> <agent_id> | db-heartbeat <workflow.json> <db.sqlite> <task_id> <agent_id> | db-complete <workflow.json> <db.sqlite> <task_id> <agent_id> <evidence_ref...> | db-fail <workflow.json> <db.sqlite> <task_id> <agent_id> <reason> | adapter mock <request.json> | runner validate <execution-spec.json> | runner cgroup-snapshot <cgroup-v2-directory> | runner cgroup-container <podman-absolute-path> <container-name> | runner execute <execution-spec.json> <artifact-source-root> <staging-root> <podman> <runsc> <seccomp> <registry.sqlite> (set HARNESS_ARENA_ENABLE_EXPERIMENTAL_RUNNER=1) | runner recover <registry.sqlite> <podman-absolute-path> <timeout-ms> [staging-root] | runner cleanup-artifacts <staging-root> <execution-id> | runner preflight <podman-absolute-path> <runsc-absolute-path> <seccomp-profile> | runner plan <execution-spec.json> <podman-absolute-path> <runsc-absolute-path> <seccomp-absolute-path> | runner stage-plan <execution-spec.json> <artifact-source-root> <staging-root> <podman-absolute-path> <runsc-absolute-path> <seccomp-absolute-path> | protocol validate-request <request.json> | protocol validate-response <request.json> <response.json>"
                     .into(),
             );
         }
