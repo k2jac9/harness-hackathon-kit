@@ -132,12 +132,17 @@ impl ExecutionRegistry {
 
     fn decode(row: &rusqlite::Row<'_>) -> rusqlite::Result<ExecutionRecord> {
         let state: String = row.get(2)?;
+        let state = ExecutionState::parse(&state).map_err(|error| {
+            rusqlite::Error::FromSqlConversionFailure(
+                2,
+                rusqlite::types::Type::Text,
+                Box::new(std::io::Error::new(std::io::ErrorKind::InvalidData, error)),
+            )
+        })?;
         Ok(ExecutionRecord {
             execution_id: row.get(0)?,
             container_name: row.get(1)?,
-            // Invalid states are surfaced by the caller through a sentinel
-            // conversion in read_record rather than silently normalized.
-            state: ExecutionState::parse(&state).unwrap_or(ExecutionState::Failed),
+            state,
             created_at_ms: row.get(3)?,
             updated_at_ms: row.get(4)?,
             exit_code: row.get(5)?,
@@ -229,7 +234,7 @@ impl ExecutionRegistry {
 
     pub fn get(&self, execution_id: &str) -> Result<Option<ExecutionRecord>, String> {
         let connection = self.connect()?;
-        let raw = connection
+        connection
             .query_row(
                 "SELECT execution_id, container_name, state, created_at_ms,
                         updated_at_ms, exit_code, failure_reason
@@ -238,21 +243,7 @@ impl ExecutionRegistry {
                 Self::decode,
             )
             .optional()
-            .map_err(|error| format!("read execution record: {error}"))?;
-        match raw {
-            Some(record) => {
-                let state: String = connection
-                    .query_row(
-                        "SELECT state FROM executions WHERE execution_id = ?1",
-                        params![execution_id],
-                        |row| row.get(0),
-                    )
-                    .map_err(|error| format!("verify execution state: {error}"))?;
-                ExecutionState::parse(&state)?;
-                Ok(Some(record))
-            }
-            None => Ok(None),
-        }
+            .map_err(|error| format!("read execution record: {error}"))
     }
 
     /// Records in these states may have a container requiring reconciliation.
