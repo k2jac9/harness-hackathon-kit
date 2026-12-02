@@ -2,7 +2,10 @@ use serde_json::Value;
 use std::{
     fs::{self, OpenOptions},
     io::Read,
-    os::unix::{fs::{MetadataExt, OpenOptionsExt, PermissionsExt}, process::CommandExt},
+    os::unix::{
+        fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
+        process::CommandExt,
+    },
     path::Path,
     process::{Child, Command, Output, Stdio},
     thread,
