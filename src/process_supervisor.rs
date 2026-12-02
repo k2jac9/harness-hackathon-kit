@@ -125,7 +125,12 @@ pub fn execute_registered(
         }
     };
     registry
-        .mark_terminal(execution_id, succeeded, exit_code, failure_reason.as_deref())
+        .mark_terminal(
+            execution_id,
+            succeeded,
+            exit_code,
+            failure_reason.as_deref(),
+        )
         .map_err(RunnerError::Backend)?;
     Ok(result)
 }
