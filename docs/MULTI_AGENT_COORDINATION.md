@@ -179,12 +179,12 @@ The `cgroup_v2` module reads kernel-maintained `memory.current`, `memory.peak`, 
 
 ### Bounded output capture primitive
 
-The `output_capture` module provides concurrent stdout/stderr readers that share one byte budget. It retains at most the configured total, continues draining both pipes to avoid child-process deadlocks, and exposes an overflow flag. The process supervisor consumes the overflow flag, requests ownership-verified container termination, and refuses finalization when termination cannot be confirmed. The local experimental backend uses this path; output bytes are currently measured and bounded but are not yet published as durable output artifacts. Output artifact retention is a separate milestone.
+The `output_capture` module provides concurrent stdout/stderr readers that share one byte budget. It retains at most the configured total, continues draining both pipes to avoid child-process deadlocks, and exposes an overflow flag. The process supervisor consumes the overflow flag, requests ownership-verified container termination, and refuses finalization when termination cannot be confirmed. The local experimental backend uses this path and returns the retained stdout/stderr bytes inline as lowercase hexadecimal fields, along with per-stream truncation flags. The combined retained output allowance is capped at 8 MiB. These outputs are part of the execution result, not yet persisted as durable content-addressed artifacts.
 
 
 ### Supervised Podman process primitive
 
-The `process_supervisor` module starts the prepared Podman command directly (no shell), injects only the declared environment entries, captures stdout and stderr on separate reader threads, and applies one shared retained-output budget. It monitors the wall-time deadline and uses the plan's ownership-verified immutable container ID with `podman kill` when a live workload exceeds a limit. A failed termination request is surfaced as an error; it is never reported as a confirmed stop. It discovers and samples the actual container cgroup while the workload is running. The public `runner execute` command connects this supervisor to an explicitly opt-in local `ExecutionBackend`. The generic capability gate remains fail-closed for backends that do not advertise every required control. This sole concrete backend remains experimental and local-only, not a production security boundary.
+The `process_supervisor` module starts the prepared Podman command directly (no shell), passes declared workload environment entries as explicit container arguments (never as host-process environment variables), captures stdout and stderr on separate reader threads, and applies one shared retained-output budget. Podman control commands use local mode and a clean host environment allowlist. It monitors the wall-time deadline and uses the plan's ownership-verified immutable container ID with `podman kill` when a live workload exceeds a limit. A failed termination request is surfaced as an error; it is never reported as a confirmed stop. It discovers and samples the actual container cgroup while the workload is running. The public `runner execute` command connects this supervisor to an explicitly opt-in local `ExecutionBackend`. The generic capability gate remains fail-closed for backends that do not advertise every required control. This sole concrete backend remains experimental and local-only, not a production security boundary.
 
 
 ### Linux host preflight and container cgroup discovery
@@ -208,7 +208,7 @@ The resolver accepts only a simple container name, requires a unified cgroup v2 
 
 ## Supervised execution results and cleanup reconciliation
 
-The Podman supervisor converts its bounded stdout/stderr capture and last successful cgroup v2 sample into the shared `ExecutionResult` contract:
+The Podman supervisor converts its bounded stdout/stderr capture and last successful cgroup v2 sample into the shared `ExecutionResult` contract. Retained stdout and stderr are returned as lowercase hex in `stdout_hex` and `stderr_hex`; `stdout_truncated` and `stderr_truncated` indicate per-stream truncation. The combined output allowance is capped at 8 MiB.
 
 - `output_bytes` is the total number of bytes observed across stdout and stderr, including bytes discarded after the retention cap.
 - `peak_memory_bytes`, `process_count`, `cpu_usage_usec`, and `oom_kill_events` are optional. They remain unavailable when the kernel cgroup could not be sampled; unavailable values are never reported as zero.
