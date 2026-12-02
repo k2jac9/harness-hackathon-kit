@@ -107,9 +107,15 @@ pub fn build_plan_with_staged_inputs(
         ("runsc binary", runsc_binary),
         ("seccomp profile", seccomp_profile),
     ] {
-        if !Path::new(value).is_absolute() {
+        if !Path::new(value).is_absolute()
+            || value.contains(',')
+            || value.contains(':')
+            || value.contains('\0')
+            || value.contains('\n')
+            || value.contains('\r')
+        {
             return Err(RunnerError::InvalidSpec(format!(
-                "{label} path must be absolute"
+                "{label} path must be absolute and must not contain Podman option delimiters"
             )));
         }
     }
@@ -137,7 +143,9 @@ pub fn build_plan_with_staged_inputs(
         if input.sha256 != staged.sha256
             || input.target != staged.target
             || staged.host_path.to_string_lossy().contains(':')
+            || staged.host_path.to_string_lossy().contains(',')
             || staged.target.contains(':')
+            || staged.target.contains(',')
             || metadata.file_type().is_symlink()
             || !metadata.is_file()
             || !canonical_path.starts_with(
