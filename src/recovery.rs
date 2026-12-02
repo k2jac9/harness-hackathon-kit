@@ -450,7 +450,7 @@ mod tests {
         assert_eq!(first.unresolved.len(), 1);
         assert_eq!(registry.unresolved().unwrap().len(), 1);
 
-        let execution_dir = staging.join(expected_execution_digest("cleanup-retry"));
+        std::fs::remove_file(&execution_dir).unwrap();
         std::fs::create_dir_all(&execution_dir).unwrap();
         std::fs::write(execution_dir.join("input.blob"), b"staged").unwrap();
         let second =
