@@ -15,7 +15,16 @@ pub struct PodmanRunscPlan {
 
 impl PodmanRunscPlan {
     pub fn redacted_args(&self) -> Vec<String> {
-        self.args.clone()
+        self.args
+            .iter()
+            .map(|argument| {
+                argument
+                    .strip_prefix("--env=")
+                    .and_then(|value| value.split_once('='))
+                    .map(|(key, _)| format!("--env={key}=<redacted>"))
+                    .unwrap_or_else(|| argument.clone())
+            })
+            .collect()
     }
 }
 
@@ -141,7 +150,7 @@ pub fn build_plan_with_staged_inputs(
     }
     let mut environment = Vec::with_capacity(spec.env.len());
     for (key, value) in &spec.env {
-        args.push(format!("--env={key}"));
+        args.push(format!("--env={key}={value}"));
         environment.push((key.clone(), value.clone()));
     }
     args.push(spec.image.clone());
@@ -325,7 +334,9 @@ mod tests {
         )
         .unwrap();
         let redacted = plan.redacted_args();
-        assert!(redacted.iter().any(|arg| arg == "--env=TOKEN"));
+        assert!(redacted
+            .iter()
+            .any(|arg| arg == "--env=TOKEN=<redacted>"));
         assert!(!redacted.iter().any(|arg| arg.contains("secret")));
         assert!(plan
             .environment
