@@ -67,7 +67,7 @@ impl PodmanCli {
                 Ok(Some(status)) => {
                     kill_process_group(child.id());
                     return Ok(status.code().unwrap_or(128));
-                },
+                }
                 Ok(None) if started.elapsed() < self.timeout => {
                     thread::sleep(Duration::from_millis(10));
                 }
@@ -114,7 +114,7 @@ impl PodmanCli {
                 Ok(Some(status)) => {
                     kill_process_group(child.id());
                     break status;
-                },
+                }
                 Ok(None) if started.elapsed() < self.timeout => {
                     thread::sleep(Duration::from_millis(10));
                 }
