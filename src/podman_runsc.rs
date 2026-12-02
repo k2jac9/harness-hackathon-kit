@@ -2,7 +2,7 @@ use crate::artifact_staging::StagedInput;
 use crate::execution_registry::ExecutionRegistry;
 use crate::execution_runner::{ExecutionSpec, RunnerError};
 use sha2::{Digest, Sha256};
-use std::{path::Path, process::Command};
+use std::{fmt, path::Path, process::Command};
 
 /// Prevent ambient environment variables from redirecting an explicitly local
 /// Podman invocation or loading user-selected configuration into the runner.
@@ -27,13 +27,24 @@ pub fn sanitize_podman_command(command: &mut Command) {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct PodmanRunscPlan {
     pub executable: String,
     pub args: Vec<String>,
-    pub environment: Vec<(String, String)>,
     pub container_name: String,
     pub execution_digest: String,
+}
+
+impl fmt::Debug for PodmanRunscPlan {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("PodmanRunscPlan")
+            .field("executable", &self.executable)
+            .field("args", &self.redacted_args())
+            .field("container_name", &self.container_name)
+            .field("execution_digest", &self.execution_digest)
+            .finish()
+    }
 }
 
 impl PodmanRunscPlan {
@@ -171,10 +182,8 @@ pub fn build_plan_with_staged_inputs(
             staged.target
         ));
     }
-    let mut environment = Vec::with_capacity(spec.env.len());
     for (key, value) in &spec.env {
         args.push(format!("--env={key}={value}"));
-        environment.push((key.clone(), value.clone()));
     }
     args.push(spec.image.clone());
     args.extend(spec.argv.iter().cloned());
@@ -182,7 +191,6 @@ pub fn build_plan_with_staged_inputs(
     Ok(PodmanRunscPlan {
         executable: podman_binary.into(),
         args,
-        environment,
         container_name,
         execution_digest,
     })
@@ -377,9 +385,7 @@ mod tests {
         let redacted = plan.redacted_args();
         assert!(redacted.iter().any(|arg| arg == "--env=TOKEN=<redacted>"));
         assert!(!redacted.iter().any(|arg| arg.contains("secret")));
-        assert!(plan
-            .environment
-            .iter()
-            .any(|(key, value)| key == "TOKEN" && value == "secret"));
+        assert!(plan.args.iter().any(|arg| arg == "--env=TOKEN=secret"));
+        assert!(!format!("{plan:?}").contains("secret"));
     }
 }
