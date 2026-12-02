@@ -8,39 +8,15 @@ use crate::{
 };
 use std::{
     path::{Path, PathBuf},
-    process::{Command, ExitStatus, Stdio},
-    thread,
-    time::{Duration, Instant},
+    process::{Command, ExitStatus},
 };
 
 fn run_podman_status(binary: &Path, args: &[&str]) -> Result<ExitStatus, String> {
-    const TIMEOUT: Duration = Duration::from_secs(10);
     let mut command = Command::new(binary);
     podman_runsc::sanitize_podman_command(&mut command);
-    let mut child = command
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|error| format!("cannot start bounded Podman image check: {error}"))?;
-    let started = Instant::now();
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => return Ok(status),
-            Ok(None) if started.elapsed() < TIMEOUT => thread::sleep(Duration::from_millis(10)),
-            Ok(None) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err("Podman image check exceeded its 10-second deadline".into());
-            }
-            Err(error) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(format!("cannot supervise Podman image check: {error}"));
-            }
-        }
-    }
+    command.args(args);
+    let output = host_preflight::bounded_output(&mut command, 1024)?;
+    Ok(output.status)
 }
 
 /// Explicitly opt-in, local-only Podman + gVisor backend.
