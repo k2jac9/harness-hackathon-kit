@@ -339,11 +339,13 @@ fn open_file_beneath(root: &Path, relative: &Path) -> std::io::Result<File> {
             ));
         };
         let name = std::ffi::CString::new(segment.as_bytes()).map_err(|_| {
-            std::io::Error::new(std::io::ErrorKind::InvalidInput, "artifact path contains NUL")
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "artifact path contains NUL",
+            )
         })?;
         let final_component = index + 1 == components.len();
-        let mut flags =
-            libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_RDONLY | libc::O_NONBLOCK;
+        let mut flags = libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_RDONLY | libc::O_NONBLOCK;
         if !final_component {
             flags |= libc::O_DIRECTORY;
         }
@@ -404,8 +406,8 @@ fn digest_reader(reader: &mut impl Read, max_bytes: u64) -> Result<String, Runne
     let mut buffer = [0u8; 64 * 1024];
     loop {
         let remaining_plus_one = max_bytes.saturating_sub(total).saturating_add(1);
-        let read_limit = usize::try_from(remaining_plus_one.min(buffer.len() as u64))
-            .unwrap_or(buffer.len());
+        let read_limit =
+            usize::try_from(remaining_plus_one.min(buffer.len() as u64)).unwrap_or(buffer.len());
         let count = reader
             .read(&mut buffer[..read_limit])
             .map_err(|e| RunnerError::Backend(format!("cannot hash artifact: {e}")))?;
