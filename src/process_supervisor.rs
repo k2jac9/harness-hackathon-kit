@@ -192,8 +192,10 @@ pub fn execute(
 
     let mut command = Command::new(&plan.executable);
     podman_runsc::sanitize_podman_command(&mut command);
+    if plan.args.first().is_some_and(|argument| argument == "run") {
+        command.arg("--remote=false");
+    }
     command
-        .arg("--remote=false")
         .args(&plan.args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -627,6 +629,38 @@ mod tests {
         assert_eq!(result.stdout.bytes, b"out");
         assert_eq!(result.stderr.bytes, b"err");
         assert!(!result.output_limit_exceeded);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn workload_environment_is_not_injected_into_the_host_podman_process() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let script = std::env::temp_dir().join(format!(
+            "harness-env-isolation-{}.sh",
+            std::process::id()
+        ));
+        std::fs::write(
+            &script,
+            "#!/bin/sh\n/usr/bin/printenv HARNESS_ARENA_UNTRUSTED_TEST_ENV || /usr/bin/printf unset\n",
+        )
+        .unwrap();
+        let mut permissions = std::fs::metadata(&script).unwrap().permissions();
+        permissions.set_mode(0o700);
+        std::fs::set_permissions(&script, permissions).unwrap();
+
+        let mut launch = plan(script.to_str().unwrap(), &["ignored"]);
+        launch.environment = vec![(
+            "HARNESS_ARENA_UNTRUSTED_TEST_ENV".into(),
+            "workload-value-must-not-leak".into(),
+        )];
+        let result = execute(&launch, 2_000, 64).unwrap();
+        assert_ne!(
+            result.stdout.bytes,
+            b"workload-value-must-not-leak",
+            "workload environment leaked into the host-side process"
+        );
+        std::fs::remove_file(script).unwrap();
     }
 
     #[cfg(unix)]
