@@ -216,7 +216,10 @@ fn bounded_output_with_timeout(
     let started = Instant::now();
     let status = loop {
         match child.try_wait() {
-            Ok(Some(status)) => break status,
+            Ok(Some(status)) => {
+                kill_process_group(child.id());
+                break status;
+            },
             Ok(None) if started.elapsed() < timeout => {
                 thread::sleep(Duration::from_millis(10));
             }
@@ -355,6 +358,17 @@ mod tests {
         let error =
             bounded_output_with_timeout(&mut command, 1024, Duration::from_millis(25)).unwrap_err();
         assert!(error.contains("deadline"));
+        assert!(started.elapsed() < Duration::from_secs(1));
+    }
+
+    #[test]
+    fn bounded_output_kills_descendants_after_parent_exits() {
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", "sleep 20 & exit 0"]);
+        let started = Instant::now();
+        let output =
+            bounded_output_with_timeout(&mut command, 1024, Duration::from_millis(100)).unwrap();
+        assert!(output.status.success());
         assert!(started.elapsed() < Duration::from_secs(1));
     }
 
