@@ -267,6 +267,73 @@ mod tests {
         }
     }
 
+    #[test]
+    fn converts_supervised_output_and_kernel_metrics_into_execution_result() {
+        let result = SupervisedProcessResult {
+            exit_code: Some(3),
+            stdout: CapturedStream { bytes: b"out".to_vec(), observed_bytes: 5 },
+            stderr: CapturedStream { bytes: b"err".to_vec(), observed_bytes: 7 },
+            wall_time_ms: 321,
+            timed_out: false,
+            output_limit_exceeded: false,
+            container_termination_confirmed: true,
+            cgroup_snapshot: Some(CgroupV2Snapshot {
+                memory_current_bytes: 1024,
+                memory_peak_bytes: 2048,
+                process_count_current: 2,
+                process_count_peak: 4,
+                cpu_usage_usec: 900,
+                oom_events: 1,
+                oom_kill_events: 1,
+                memory_limit_events: 1,
+                process_limit_events: 0,
+            }),
+        };
+        let execution = result.into_execution_result("exec-42".into()).unwrap();
+        assert_eq!(execution.execution_id, "exec-42");
+        assert_eq!(execution.exit_code, Some(3));
+        assert_eq!(execution.measurements.output_bytes, 12);
+        assert_eq!(execution.measurements.peak_memory_bytes, Some(2048));
+        assert_eq!(execution.measurements.process_count, Some(4));
+        assert_eq!(execution.measurements.cpu_usage_usec, Some(900));
+        assert_eq!(execution.measurements.oom_kill_events, Some(1));
+        assert!(execution.measurements.memory_limit_exceeded);
+    }
+
+    #[test]
+    fn preserves_missing_cgroup_metrics_as_unavailable() {
+        let result = SupervisedProcessResult {
+            exit_code: Some(0),
+            stdout: CapturedStream { bytes: vec![], observed_bytes: 0 },
+            stderr: CapturedStream { bytes: vec![], observed_bytes: 0 },
+            wall_time_ms: 10,
+            timed_out: false,
+            output_limit_exceeded: false,
+            container_termination_confirmed: true,
+            cgroup_snapshot: None,
+        };
+        let execution = result.into_execution_result("exec-43".into()).unwrap();
+        assert_eq!(execution.measurements.peak_memory_bytes, None);
+        assert_eq!(execution.measurements.process_count, None);
+        assert_eq!(execution.measurements.cpu_usage_usec, None);
+        assert!(!execution.measurements.memory_limit_exceeded);
+    }
+
+    #[test]
+    fn refuses_to_finalize_execution_when_container_cleanup_is_unresolved() {
+        let result = SupervisedProcessResult {
+            exit_code: None,
+            stdout: CapturedStream { bytes: vec![], observed_bytes: 0 },
+            stderr: CapturedStream { bytes: vec![], observed_bytes: 0 },
+            wall_time_ms: 10,
+            timed_out: true,
+            output_limit_exceeded: false,
+            container_termination_confirmed: false,
+            cgroup_snapshot: None,
+        };
+        assert!(result.into_execution_result("exec-44".into()).is_err());
+    }
+
     #[cfg(unix)]
     #[test]
     fn captures_both_streams_and_exit_code() {
