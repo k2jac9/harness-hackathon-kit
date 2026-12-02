@@ -181,12 +181,24 @@ fn valid_immutable_id(value: &str) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
+fn owner_process_is_alive(pid: u32) -> bool {
+    pid != 0 && Path::new("/proc").join(pid.to_string()).is_dir()
+}
+
 fn reconcile_record(
     admin: &impl ContainerAdmin,
     registry: &ExecutionRegistry,
     record: &ExecutionRecord,
     staging_root: Option<&Path>,
 ) -> Result<bool, String> {
+    // Do not sweep a live worker. Recovery is intended for orphaned records
+    // after the owning runner process has exited.
+    if owner_process_is_alive(record.owner_pid) {
+        return Err(format!(
+            "runner process {} is still alive; recovery is only safe after it exits",
+            record.owner_pid
+        ));
+    }
     // Revalidate persisted identifiers before invoking any container command.
     ExecutionRegistry::validate_identity(&record.execution_id, &record.container_name)?;
     let existed = admin.exists(&record.container_name)?;
@@ -354,10 +366,14 @@ mod tests {
     fn removes_only_registered_containers_with_matching_ownership_labels() {
         let registry = registry();
         let container_a = container_name("a");
-        registry.register_launch("a", &container_a).unwrap();
+        registry
+            .register_launch_for_pid("a", &container_a, u32::MAX)
+            .unwrap();
         registry.mark_running("a").unwrap();
         let container_b = container_name("b");
-        registry.register_launch("b", &container_b).unwrap();
+        registry
+            .register_launch_for_pid("b", &container_b, u32::MAX)
+            .unwrap();
 
         let admin = FakeAdmin::default();
         admin
@@ -392,10 +408,27 @@ mod tests {
     }
 
     #[test]
+    fn recovery_skips_execution_owned_by_a_live_runner_process() {
+        let registry = registry();
+        let name = container_name("live-runner");
+        registry.register_launch("live-runner", &name).unwrap();
+        let admin = FakeAdmin::default();
+        admin.existing.lock().unwrap().insert(name, identity("live-runner", 'd'));
+
+        let report = recover_with_admin(&admin, &registry).unwrap();
+        assert_eq!(report.unresolved.len(), 1);
+        assert!(report.unresolved[0].contains("still alive"));
+        assert!(admin.removed.lock().unwrap().is_empty());
+        assert_eq!(registry.unresolved().unwrap().len(), 1);
+    }
+
+    #[test]
     fn refuses_to_remove_container_with_mismatched_execution_label() {
         let registry = registry();
         let name = container_name("mismatch");
-        registry.register_launch("mismatch", &name).unwrap();
+        registry
+            .register_launch_for_pid("mismatch", &name, u32::MAX)
+            .unwrap();
         let admin = FakeAdmin::default();
         admin
             .existing
@@ -413,7 +446,9 @@ mod tests {
     fn recovery_cleans_staged_artifacts_before_terminalizing() {
         let registry = registry();
         let name = container_name("with-artifacts");
-        registry.register_launch("with-artifacts", &name).unwrap();
+        registry
+            .register_launch_for_pid("with-artifacts", &name, u32::MAX)
+            .unwrap();
         let staging = std::env::temp_dir().join(format!(
             "harness-recovery-artifacts-{}-{}",
             std::process::id(),
@@ -437,7 +472,9 @@ mod tests {
     fn recovery_keeps_record_unresolved_when_artifact_cleanup_fails() {
         let registry = registry();
         let name = container_name("cleanup-retry");
-        registry.register_launch("cleanup-retry", &name).unwrap();
+        registry
+            .register_launch_for_pid("cleanup-retry", &name, u32::MAX)
+            .unwrap();
         let staging = std::env::temp_dir().join(format!(
             "harness-recovery-invalid-root-{}-{}",
             std::process::id(),
@@ -486,7 +523,9 @@ mod tests {
 
         let registry = registry();
         let name = container_name("stuck");
-        registry.register_launch("stuck", &name).unwrap();
+        registry
+            .register_launch_for_pid("stuck", &name, u32::MAX)
+            .unwrap();
         let admin = StubbornAdmin {
             name,
             identity: identity("stuck", 'c'),
