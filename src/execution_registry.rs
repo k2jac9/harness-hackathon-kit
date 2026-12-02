@@ -1,0 +1,369 @@
+use rusqlite::{params, Connection, OptionalExtension};
+use std::{
+    path::{Path, PathBuf},
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExecutionRecord {
+    pub execution_id: String,
+    pub container_name: String,
+    pub state: ExecutionState,
+    pub created_at_ms: i64,
+    pub updated_at_ms: i64,
+    pub exit_code: Option<i32>,
+    pub failure_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExecutionState {
+    Prepared,
+    Running,
+    Terminating,
+    Succeeded,
+    Failed,
+}
+
+impl ExecutionState {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Prepared => "prepared",
+            Self::Running => "running",
+            Self::Terminating => "terminating",
+            Self::Succeeded => "succeeded",
+            Self::Failed => "failed",
+        }
+    }
+
+    fn parse(value: &str) -> Result<Self, String> {
+        match value {
+            "prepared" => Ok(Self::Prepared),
+            "running" => Ok(Self::Running),
+            "terminating" => Ok(Self::Terminating),
+            "succeeded" => Ok(Self::Succeeded),
+            "failed" => Ok(Self::Failed),
+            _ => Err(format!("unknown persisted execution state: {value}")),
+        }
+    }
+
+    pub fn is_terminal(self) -> bool {
+        matches!(self, Self::Succeeded | Self::Failed)
+    }
+}
+
+/// Durable local execution journal. SQLite WAL is suitable for one host and
+/// must not be shared between Cloud Run instances or other multi-host workers.
+pub struct ExecutionRegistry {
+    path: PathBuf,
+}
+
+impl ExecutionRegistry {
+    pub fn open(path: impl AsRef<Path>) -> Result<Self, String> {
+        let path = path.as_ref().to_path_buf();
+        if let Some(parent) = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+        {
+            std::fs::create_dir_all(parent)
+                .map_err(|error| format!("{}: {error}", parent.display()))?;
+        }
+        let registry = Self { path };
+        let connection = registry.connect()?;
+        connection
+            .execute_batch(
+                "CREATE TABLE IF NOT EXISTS executions (
+                    execution_id TEXT PRIMARY KEY,
+                    container_name TEXT NOT NULL UNIQUE,
+                    state TEXT NOT NULL CHECK (state IN (
+                        'prepared', 'running', 'terminating', 'succeeded', 'failed'
+                    )),
+                    created_at_ms INTEGER NOT NULL,
+                    updated_at_ms INTEGER NOT NULL,
+                    exit_code INTEGER,
+                    failure_reason TEXT
+                );
+                CREATE INDEX IF NOT EXISTS executions_by_state
+                    ON executions(state, updated_at_ms);",
+            )
+            .map_err(|error| format!("initialize execution registry: {error}"))?;
+        Ok(registry)
+    }
+
+    fn connect(&self) -> Result<Connection, String> {
+        let connection = Connection::open(&self.path)
+            .map_err(|error| format!("{}: {error}", self.path.display()))?;
+        connection
+            .busy_timeout(Duration::from_secs(10))
+            .map_err(|error| format!("configure execution registry busy timeout: {error}"))?;
+        connection
+            .pragma_update(None, "journal_mode", "WAL")
+            .map_err(|error| format!("enable execution registry WAL: {error}"))?;
+        connection
+            .pragma_update(None, "synchronous", "FULL")
+            .map_err(|error| format!("configure execution registry durability: {error}"))?;
+        Ok(connection)
+    }
+
+    fn now_ms() -> Result<i64, String> {
+        let elapsed = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|error| format!("system clock precedes Unix epoch: {error}"))?;
+        i64::try_from(elapsed.as_millis())
+            .map_err(|_| "execution registry clock overflow".to_string())
+    }
+
+    fn validate_identity(execution_id: &str, container_name: &str) -> Result<(), String> {
+        if execution_id.trim().is_empty() || execution_id.len() > 256 {
+            return Err("execution ID must be non-empty and at most 256 bytes".into());
+        }
+        let valid_name = container_name
+            .strip_prefix("harness-")
+            .is_some_and(|suffix| {
+                suffix.len() == 24
+                    && suffix
+                        .bytes()
+                        .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+            });
+        if !valid_name {
+            return Err("container name is not a canonical Harness Arena name".into());
+        }
+        Ok(())
+    }
+
+    fn decode(row: &rusqlite::Row<'_>) -> rusqlite::Result<ExecutionRecord> {
+        let state: String = row.get(2)?;
+        Ok(ExecutionRecord {
+            execution_id: row.get(0)?,
+            container_name: row.get(1)?,
+            // Invalid states are surfaced by the caller through a sentinel
+            // conversion in read_record rather than silently normalized.
+            state: ExecutionState::parse(&state).unwrap_or(ExecutionState::Failed),
+            created_at_ms: row.get(3)?,
+            updated_at_ms: row.get(4)?,
+            exit_code: row.get(5)?,
+            failure_reason: row.get(6)?,
+        })
+    }
+
+    pub fn register_launch(
+        &self,
+        execution_id: &str,
+        container_name: &str,
+    ) -> Result<ExecutionRecord, String> {
+        Self::validate_identity(execution_id, container_name)?;
+        let now = Self::now_ms()?;
+        let connection = self.connect()?;
+        connection
+            .execute(
+                "INSERT INTO executions (
+                    execution_id, container_name, state, created_at_ms, updated_at_ms
+                 ) VALUES (?1, ?2, 'prepared', ?3, ?3)",
+                params![execution_id, container_name, now],
+            )
+            .map_err(|error| format!("persist execution launch intent: {error}"))?;
+        self.get(execution_id)?
+            .ok_or_else(|| "execution record disappeared after insert".into())
+    }
+
+    pub fn mark_running(&self, execution_id: &str) -> Result<(), String> {
+        self.transition(
+            execution_id,
+            "UPDATE executions SET state = 'running', updated_at_ms = ?1
+             WHERE execution_id = ?2 AND state = 'prepared'",
+            "prepared",
+        )
+    }
+
+    pub fn mark_terminating(&self, execution_id: &str) -> Result<(), String> {
+        self.transition(
+            execution_id,
+            "UPDATE executions SET state = 'terminating', updated_at_ms = ?1
+             WHERE execution_id = ?2 AND state IN ('prepared', 'running')",
+            "prepared or running",
+        )
+    }
+
+    fn transition(&self, execution_id: &str, sql: &str, expected: &str) -> Result<(), String> {
+        let connection = self.connect()?;
+        let changed = connection
+            .execute(sql, params![Self::now_ms()?, execution_id])
+            .map_err(|error| format!("transition execution state: {error}"))?;
+        if changed != 1 {
+            return Err(format!(
+                "execution {execution_id} was not in the required {expected} state"
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn mark_terminal(
+        &self,
+        execution_id: &str,
+        succeeded: bool,
+        exit_code: Option<i32>,
+        failure_reason: Option<&str>,
+    ) -> Result<(), String> {
+        if succeeded && failure_reason.is_some() {
+            return Err("successful execution cannot have a failure reason".into());
+        }
+        if !succeeded && failure_reason.is_none_or(str::is_empty) {
+            return Err("failed execution requires a non-empty failure reason".into());
+        }
+        let state = if succeeded { "succeeded" } else { "failed" };
+        let connection = self.connect()?;
+        let changed = connection
+            .execute(
+                "UPDATE executions
+                 SET state = ?1, updated_at_ms = ?2, exit_code = ?3, failure_reason = ?4
+                 WHERE execution_id = ?5 AND state IN ('prepared', 'running', 'terminating')",
+                params![state, Self::now_ms()?, exit_code, failure_reason, execution_id],
+            )
+            .map_err(|error| format!("finalize execution record: {error}"))?;
+        if changed != 1 {
+            return Err(format!(
+                "execution {execution_id} is missing or already terminal"
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn get(&self, execution_id: &str) -> Result<Option<ExecutionRecord>, String> {
+        let connection = self.connect()?;
+        let raw = connection
+            .query_row(
+                "SELECT execution_id, container_name, state, created_at_ms,
+                        updated_at_ms, exit_code, failure_reason
+                 FROM executions WHERE execution_id = ?1",
+                params![execution_id],
+                Self::decode,
+            )
+            .optional()
+            .map_err(|error| format!("read execution record: {error}"))?;
+        match raw {
+            Some(record) => {
+                let state: String = connection
+                    .query_row(
+                        "SELECT state FROM executions WHERE execution_id = ?1",
+                        params![execution_id],
+                        |row| row.get(0),
+                    )
+                    .map_err(|error| format!("verify execution state: {error}"))?;
+                ExecutionState::parse(&state)?;
+                Ok(Some(record))
+            }
+            None => Ok(None),
+        }
+    }
+
+    /// Records in these states may have a container requiring reconciliation.
+    /// The recovery worker must inspect only these registry-owned names.
+    pub fn unresolved(&self) -> Result<Vec<ExecutionRecord>, String> {
+        let connection = self.connect()?;
+        let mut statement = connection
+            .prepare(
+                "SELECT execution_id, container_name, state, created_at_ms,
+                        updated_at_ms, exit_code, failure_reason
+                 FROM executions
+                 WHERE state IN ('prepared', 'running', 'terminating')
+                 ORDER BY created_at_ms ASC",
+            )
+            .map_err(|error| format!("prepare unresolved execution query: {error}"))?;
+        let rows = statement
+            .query_map([], Self::decode)
+            .map_err(|error| format!("query unresolved executions: {error}"))?;
+        let mut records = Vec::new();
+        for row in rows {
+            let record = row.map_err(|error| format!("read unresolved execution: {error}"))?;
+            if record.state.is_terminal() {
+                return Err("invalid terminal state in unresolved execution query".into());
+            }
+            records.push(record);
+        }
+        Ok(records)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
+
+    fn registry() -> ExecutionRegistry {
+        let path = std::env::temp_dir().join(format!(
+            "harness-execution-registry-{}-{}.sqlite",
+            std::process::id(),
+            NEXT_ID.fetch_add(1, Ordering::Relaxed)
+        ));
+        ExecutionRegistry::open(path).unwrap()
+    }
+
+    const CONTAINER: &str = "harness-0123456789abcdef01234567";
+
+    #[test]
+    fn persists_launch_intent_before_execution() {
+        let registry = registry();
+        let record = registry.register_launch("exec-1", CONTAINER).unwrap();
+        assert_eq!(record.state, ExecutionState::Prepared);
+        assert_eq!(registry.unresolved().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn enforces_execution_state_transitions() {
+        let registry = registry();
+        registry.register_launch("exec-2", CONTAINER).unwrap();
+        registry.mark_running("exec-2").unwrap();
+        assert!(registry.mark_running("exec-2").is_err());
+        registry.mark_terminating("exec-2").unwrap();
+        registry
+            .mark_terminal("exec-2", false, Some(137), Some("deadline exceeded"))
+            .unwrap();
+        assert!(registry.unresolved().unwrap().is_empty());
+        assert_eq!(
+            registry.get("exec-2").unwrap().unwrap().state,
+            ExecutionState::Failed
+        );
+    }
+
+    #[test]
+    fn refuses_unowned_or_noncanonical_container_names() {
+        let registry = registry();
+        assert!(registry.register_launch("exec-3", "unrelated-container").is_err());
+        assert!(registry
+            .register_launch("exec-3", "harness-../../etc/passwd")
+            .is_err());
+    }
+
+    #[test]
+    fn refuses_terminal_rewrite_and_ambiguous_failure() {
+        let registry = registry();
+        registry.register_launch("exec-4", CONTAINER).unwrap();
+        assert!(registry.mark_terminal("exec-4", false, None, None).is_err());
+        registry
+            .mark_terminal("exec-4", true, Some(0), None)
+            .unwrap();
+        assert!(registry
+            .mark_terminal("exec-4", false, Some(1), Some("late rewrite"))
+            .is_err());
+    }
+
+    #[test]
+    fn registry_survives_reopen() {
+        let path = std::env::temp_dir().join(format!(
+            "harness-execution-reopen-{}-{}.sqlite",
+            std::process::id(),
+            NEXT_ID.fetch_add(1, Ordering::Relaxed)
+        ));
+        {
+            let registry = ExecutionRegistry::open(&path).unwrap();
+            registry.register_launch("exec-5", CONTAINER).unwrap();
+            registry.mark_running("exec-5").unwrap();
+        }
+        let reopened = ExecutionRegistry::open(path).unwrap();
+        assert_eq!(
+            reopened.unresolved().unwrap()[0].state,
+            ExecutionState::Running
+        );
+    }
+}
