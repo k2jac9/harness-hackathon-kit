@@ -87,6 +87,7 @@ impl PodmanCli {
     fn run_capture(&self, args: &[&str]) -> Result<(i32, Vec<u8>), String> {
         let mut command = Command::new(&self.executable);
         podman_runsc::sanitize_podman_command(&mut command);
+        command.process_group(0);
         let mut child = command
             .arg("--remote=false")
             .args(args)
