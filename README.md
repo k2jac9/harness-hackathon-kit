@@ -74,7 +74,7 @@ This is an operator-invoked recovery primitive, not yet an automatically supervi
 
 ## Experimental local sandbox execution
 
-The local execution path is available for controlled host testing, but it is deliberately disabled unless the operator sets `HARNESS_ARENA_ENABLE_EXPERIMENTAL_RUNNER=1`. It runs host preflight, refuses to pull missing images, stages and hashes `artifact://` inputs, persists launch intent before starting Podman, verifies the container ownership labels before termination, and cleans staged inputs only after termination is confirmed.
+The local execution path is available for controlled host testing, but it is deliberately disabled unless the operator sets `HARNESS_ARENA_ENABLE_EXPERIMENTAL_RUNNER=1`. It runs host preflight, refuses to pull missing images, stages and hashes `artifact://` inputs, persists launch intent before creating staged files, verifies the container ownership labels before termination, and cleans staged inputs only after termination is confirmed. Podman is forced into local mode and common remote/configuration overrides are removed. Workload environment values are passed to the container rather than the host Podman process; because they are represented as command arguments, the execution spec must contain non-secret values only. Printed launch plans redact those values.
 
 Example command (use real absolute paths and a locally pre-pulled digest-pinned image in the execution spec):
 
