@@ -139,9 +139,9 @@ pub trait ExecutionBackend {
 }
 
 pub fn validate_spec(spec: &ExecutionSpec) -> Result<(), RunnerError> {
-    if spec.execution_id.trim().is_empty() {
+    if spec.execution_id.trim().is_empty() || spec.execution_id.len() > 256 {
         return Err(RunnerError::InvalidSpec(
-            "execution_id must be non-empty".into(),
+            "execution_id must be non-empty and at most 256 bytes".into(),
         ));
     }
     let (image_name, digest) = spec.image.rsplit_once("@sha256:").ok_or_else(|| {
@@ -158,6 +158,13 @@ pub fn validate_spec(spec: &ExecutionSpec) -> Result<(), RunnerError> {
     if spec.argv.is_empty() || spec.argv[0].trim().is_empty() {
         return Err(RunnerError::InvalidSpec(
             "argv must include an executable".into(),
+        ));
+    }
+    if spec.argv.len() > 4096
+        || spec.argv.iter().map(|arg| arg.len() + 1).sum::<usize>() > 128 * 1024
+    {
+        return Err(RunnerError::InvalidSpec(
+            "argv exceeds the argument count or size limit".into(),
         ));
     }
     if spec.argv.iter().any(|arg| arg.contains('\0')) {
@@ -192,6 +199,16 @@ pub fn validate_spec(spec: &ExecutionSpec) -> Result<(), RunnerError> {
             "all execution limits must be positive".into(),
         ));
     }
+    let environment_bytes = spec
+        .env
+        .iter()
+        .map(|(key, value)| key.len().saturating_add(value.len()).saturating_add(2))
+        .sum::<usize>();
+    if environment_bytes > 64 * 1024 {
+        return Err(RunnerError::InvalidSpec(
+            "container environment exceeds the 64 KiB limit".into(),
+        ));
+    }
     for (key, value) in &spec.env {
         if key.is_empty()
             || !key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
@@ -202,6 +219,11 @@ pub fn validate_spec(spec: &ExecutionSpec) -> Result<(), RunnerError> {
                 "environment contains an invalid key or value".into(),
             ));
         }
+    }
+    if spec.inputs.len() > 256 {
+        return Err(RunnerError::InvalidSpec(
+            "execution may declare at most 256 input artifacts".into(),
+        ));
     }
     let mut targets = std::collections::HashSet::new();
     for input in &spec.inputs {
@@ -414,6 +436,20 @@ mod tests {
         let mut spec = spec();
         spec.image = "ghcr.io/example/runner:latest".into();
         assert!(validate_spec(&spec).is_err());
+    }
+
+    #[test]
+    fn rejects_oversized_container_environment_and_execution_identity() {
+        let mut execution = spec();
+        execution.env.insert("LARGE".into(), "x".repeat(64 * 1024));
+        assert!(validate_spec(&execution)
+            .unwrap_err()
+            .to_string()
+            .contains("64 KiB"));
+
+        let mut execution = spec();
+        execution.execution_id = "x".repeat(257);
+        assert!(validate_spec(&execution).is_err());
     }
 
     #[test]
