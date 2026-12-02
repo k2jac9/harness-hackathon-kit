@@ -1,13 +1,14 @@
 use crate::{
     cgroup_discovery, cgroup_v2,
+    artifact_staging,
     cgroup_v2::CgroupV2Snapshot,
-    execution_runner::{ExecutionMeasurements, ExecutionResult, RunnerError},
+    execution_runner::{ExecutionMeasurements, ExecutionResult, ExecutionSpec, RunnerError},
     output_capture::{capture_stream, CapturedStream, OutputBudget},
     podman_runsc::PodmanRunscPlan,
 };
 use std::{
     io::Read,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Command, ExitStatus, Stdio},
     sync::Arc,
     thread,
@@ -71,69 +72,99 @@ impl SupervisedProcessResult {
 }
 
 /// Execute only after a durable launch-intent record has been committed.
-/// On supervisor errors the record remains unresolved for startup recovery;
-/// it is never marked terminal unless container termination was confirmed.
+/// Artifacts are removed only after container termination is confirmed. If
+/// cleanup fails, the registry remains non-terminal for a recovery retry.
 pub fn execute_registered(
     plan: &PodmanRunscPlan,
-    wall_time_ms: u64,
-    max_output_bytes: u64,
+    spec: &ExecutionSpec,
     registry: &crate::execution_registry::ExecutionRegistry,
-    execution_id: &str,
+    staging_root: &Path,
 ) -> Result<ExecutionResult, RunnerError> {
+    crate::execution_runner::validate_spec(spec)?;
+    if spec.execution_id.trim().is_empty()
+        || plan.execution_digest != expected_execution_digest(&spec.execution_id)
+    {
+        return Err(RunnerError::InvalidSpec(
+            "launch plan execution identity does not match the request".into(),
+        ));
+    }
     registry
-        .register_launch(execution_id, &plan.container_name)
+        .register_launch(&spec.execution_id, &plan.container_name)
         .map_err(RunnerError::Backend)?;
     registry
-        .mark_running(execution_id)
+        .mark_running(&spec.execution_id)
         .map_err(RunnerError::Backend)?;
 
-    let supervised = match execute(plan, wall_time_ms, max_output_bytes) {
+    let supervised = match execute(
+        plan,
+        spec.limits.wall_time_ms,
+        spec.limits.max_output_bytes,
+    ) {
         Ok(result) => result,
         Err(error) => {
             // Do not mark this failed: an error can occur while container
             // cleanup is unresolved. Recovery must inspect the owned name.
-            let _ = registry.mark_terminating(execution_id);
+            let _ = registry.mark_terminating(&spec.execution_id);
             return Err(error);
         }
     };
 
     if !supervised.container_termination_confirmed {
-        let _ = registry.mark_terminating(execution_id);
+        let _ = registry.mark_terminating(&spec.execution_id);
         return Err(RunnerError::Backend(
             "container termination is unresolved; execution remains recoverable".into(),
         ));
     }
 
-    let succeeded = supervised.exit_code == Some(0)
-        && !supervised.timed_out
-        && !supervised.output_limit_exceeded;
-    let exit_code = supervised.exit_code;
-    let failure_reason = if supervised.timed_out {
-        Some("execution deadline exceeded".to_string())
-    } else if supervised.output_limit_exceeded {
-        Some("combined stdout/stderr output limit exceeded".to_string())
-    } else if exit_code != Some(0) {
-        Some(format!("workload exited with status {exit_code:?}"))
-    } else {
-        None
-    };
-
-    let result = match supervised.into_execution_result(execution_id.to_string()) {
+    let result = match supervised.into_execution_result(spec.execution_id.clone()) {
         Ok(result) => result,
         Err(error) => {
-            let _ = registry.mark_terminating(execution_id);
+            let _ = registry.mark_terminating(&spec.execution_id);
             return Err(RunnerError::Backend(error.to_string()));
         }
     };
+    let measurements = &result.measurements;
+    let failure_reason = if measurements.timed_out
+        || measurements.wall_time_ms > spec.limits.wall_time_ms
+    {
+        Some("execution deadline exceeded".to_string())
+    } else if measurements.output_bytes > spec.limits.max_output_bytes {
+        Some("combined stdout/stderr output limit exceeded".to_string())
+    } else if measurements.memory_limit_exceeded {
+        Some("container memory limit was exceeded".to_string())
+    } else if measurements
+        .process_count
+        .is_some_and(|count| count > spec.limits.max_processes)
+    {
+        Some("container process limit was exceeded".to_string())
+    } else if result.exit_code != Some(0) {
+        Some(format!("workload exited with status {:?}", result.exit_code))
+    } else {
+        None
+    };
+    let succeeded = failure_reason.is_none();
+
+    registry
+        .mark_terminating(&spec.execution_id)
+        .map_err(RunnerError::Backend)?;
+    artifact_staging::cleanup_execution(staging_root, &spec.execution_id)
+        .map_err(|error| RunnerError::Backend(error.to_string()))?;
     registry
         .mark_terminal(
-            execution_id,
+            &spec.execution_id,
             succeeded,
-            exit_code,
+            result.exit_code,
             failure_reason.as_deref(),
         )
         .map_err(RunnerError::Backend)?;
     Ok(result)
+}
+
+fn expected_execution_digest(execution_id: &str) -> String {
+    Sha256::digest(execution_id.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 pub fn execute(
