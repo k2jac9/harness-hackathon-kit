@@ -166,10 +166,13 @@ pub fn validate_spec(spec: &ExecutionSpec) -> Result<(), RunnerError> {
                 || matches!(byte, b'.' | b'_' | b'-' | b'/' | b':')
         })
         && !image_name.contains("//")
-        && !image_name.split('/').any(|part| part.is_empty() || part == "." || part == "..");
+        && !image_name
+            .split('/')
+            .any(|part| part.is_empty() || part == "." || part == "..");
     if !valid_image_name {
         return Err(RunnerError::InvalidSpec(
-            "image name contains invalid OCI reference syntax or begins with an option prefix".into(),
+            "image name contains invalid OCI reference syntax or begins with an option prefix"
+                .into(),
         ));
     }
     if digest.len() != 64
@@ -473,7 +476,10 @@ mod tests {
     fn rejects_option_injection_and_malformed_image_names() {
         for image in [
             format!("--network=host@sha256:{}", "a".repeat(64)),
-            format!("ghcr.io/example/runner,--network=host@sha256:{}", "a".repeat(64)),
+            format!(
+                "ghcr.io/example/runner,--network=host@sha256:{}",
+                "a".repeat(64)
+            ),
             format!("ghcr.io/example/../host@sha256:{}", "a".repeat(64)),
             format!("ghcr.io/example runner@sha256:{}", "a".repeat(64)),
         ] {
