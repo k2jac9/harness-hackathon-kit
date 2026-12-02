@@ -117,9 +117,13 @@ pub fn execute_registered(
         None
     };
 
-    let result = supervised
-        .into_execution_result(execution_id.to_string())
-        .map_err(|error| RunnerError::Backend(error.to_string()))?;
+    let result = match supervised.into_execution_result(execution_id.to_string()) {
+        Ok(result) => result,
+        Err(error) => {
+            let _ = registry.mark_terminating(execution_id);
+            return Err(RunnerError::Backend(error.to_string()));
+        }
+    };
     registry
         .mark_terminal(execution_id, succeeded, exit_code, failure_reason.as_deref())
         .map_err(RunnerError::Backend)?;
