@@ -357,9 +357,7 @@ mod tests {
         )
         .unwrap();
         let redacted = plan.redacted_args();
-        assert!(redacted
-            .iter()
-            .any(|arg| arg == "--env=TOKEN=<redacted>"));
+        assert!(redacted.iter().any(|arg| arg == "--env=TOKEN=<redacted>"));
         assert!(!redacted.iter().any(|arg| arg.contains("secret")));
         assert!(plan
             .environment
