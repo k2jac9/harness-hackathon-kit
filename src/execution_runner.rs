@@ -90,8 +90,12 @@ impl BackendCapabilities {
 #[serde(deny_unknown_fields)]
 pub struct ExecutionMeasurements {
     pub wall_time_ms: u64,
-    pub peak_memory_bytes: u64,
-    pub process_count: u32,
+    /// None when the kernel cgroup disappeared before a valid sample.
+    pub peak_memory_bytes: Option<u64>,
+    /// None when the kernel cgroup disappeared before a valid sample.
+    pub process_count: Option<u32>,
+    pub cpu_usage_usec: Option<u64>,
+    pub oom_kill_events: Option<u64>,
     pub output_bytes: u64,
     pub timed_out: bool,
     pub memory_limit_exceeded: bool,
@@ -255,8 +259,8 @@ pub fn execute_isolated<B: ExecutionBackend>(
     }
     let m = &result.measurements;
     if m.wall_time_ms > spec.limits.wall_time_ms
-        || m.peak_memory_bytes > spec.limits.memory_bytes
-        || m.process_count > spec.limits.max_processes
+        || m.peak_memory_bytes.is_some_and(|value| value > spec.limits.memory_bytes)
+        || m.process_count.is_some_and(|value| value > spec.limits.max_processes)
         || m.output_bytes > spec.limits.max_output_bytes
         || m.timed_out
         || m.memory_limit_exceeded
@@ -388,8 +392,10 @@ mod tests {
     fn measurements() -> ExecutionMeasurements {
         ExecutionMeasurements {
             wall_time_ms: 500,
-            peak_memory_bytes: 1024,
-            process_count: 1,
+            peak_memory_bytes: Some(1024),
+            process_count: Some(1),
+            cpu_usage_usec: Some(12_000),
+            oom_kill_events: Some(0),
             output_bytes: 10,
             timed_out: false,
             memory_limit_exceeded: false,
@@ -447,9 +453,20 @@ mod tests {
     }
 
     #[test]
+    fn permits_unavailable_kernel_measurements_without_fabricating_zeroes() {
+        let mut measured = measurements();
+        measured.peak_memory_bytes = None;
+        measured.process_count = None;
+        measured.cpu_usage_usec = None;
+        measured.oom_kill_events = None;
+        let backend = TestBackend { measurements: measured };
+        assert!(execute_isolated(&backend, &spec()).is_ok());
+    }
+
+    #[test]
     fn rejects_reported_resource_limit_breaches() {
         let mut measured = measurements();
-        measured.peak_memory_bytes = 600 * 1024 * 1024;
+        measured.peak_memory_bytes = Some(600 * 1024 * 1024);
         let backend = TestBackend {
             measurements: measured,
         };
