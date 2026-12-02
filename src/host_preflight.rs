@@ -2,9 +2,8 @@ use serde_json::Value;
 use std::{
     fs,
     io::Read,
-    os::unix::fs::PermissionsExt,
+    os::unix::{fs::PermissionsExt, process::CommandExt},
     path::Path,
-    os::unix::process::CommandExt,
     process::{Child, Command, Output, Stdio},
     thread,
     time::{Duration, Instant},
@@ -364,8 +363,7 @@ mod tests {
         let mut command = Command::new("/bin/sh");
         command.args(["-c", "sleep 20 & wait"]);
         let started = Instant::now();
-        let result =
-            bounded_output_with_timeout(&mut command, 1024, Duration::from_millis(25));
+        let result = bounded_output_with_timeout(&mut command, 1024, Duration::from_millis(25));
         assert!(result.is_err());
         assert!(started.elapsed() < Duration::from_secs(1));
     }
