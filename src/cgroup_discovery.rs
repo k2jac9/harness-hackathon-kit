@@ -48,8 +48,8 @@ pub fn discover(podman: &Path, container_name: &str) -> Result<PathBuf, Discover
     command
         .arg("--remote=false")
         .args(["inspect", "--format", "{{.State.Pid}}", container_name]);
-    let output = host_preflight::bounded_output(&mut command, 4096)
-        .map_err(DiscoveryError::Command)?;
+    let output =
+        host_preflight::bounded_output(&mut command, 4096).map_err(DiscoveryError::Command)?;
     if !output.status.success() {
         return Err(DiscoveryError::Command(
             String::from_utf8_lossy(&output.stderr).trim().into(),
