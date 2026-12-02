@@ -125,7 +125,8 @@ impl ExecutionRegistry {
             .query_map([], |row| row.get::<_, String>(1))
             .map_err(|error| format!("read execution registry schema: {error}"))?;
         for column in columns {
-            if column.map_err(|error| format!("read execution registry column: {error}"))? == wanted {
+            if column.map_err(|error| format!("read execution registry column: {error}"))? == wanted
+            {
                 return Ok(true);
             }
         }
@@ -355,7 +356,9 @@ impl ExecutionRegistry {
         let lock_path = PathBuf::from(lock_name);
         let mut options = OpenOptions::new();
         options.read(true).write(true).create(true);
-        options.mode(0o600).custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW);
+        options
+            .mode(0o600)
+            .custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW);
         let file = options
             .open(&lock_path)
             .map_err(|error| format!("open recovery lock {}: {error}", lock_path.display()))?;
@@ -366,12 +369,14 @@ impl ExecutionRegistry {
             || metadata.uid() != unsafe { libc::geteuid() }
             || metadata.mode() & 0o077 != 0
         {
-            return Err("recovery lock must be a private regular file owned by the current user".into());
+            return Err(
+                "recovery lock must be a private regular file owned by the current user".into(),
+            );
         }
         let locked = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
         if locked != 0 {
             let error = std::io::Error::last_os_error();
-            if matches!(error.raw_os_error(), Some(libc::EWOULDBLOCK) | Some(libc::EAGAIN)) {
+            if error.kind() == std::io::ErrorKind::WouldBlock {
                 return Err("another recovery sweep already holds the registry lock".into());
             }
             return Err(format!("acquire recovery lock: {error}"));
