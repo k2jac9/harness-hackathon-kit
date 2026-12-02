@@ -218,3 +218,24 @@ The Podman supervisor converts its bounded stdout/stderr capture and last succes
 When a real `podman run` client exits, the supervisor inspects the named container. A stopped or already-removed container is reconciled as complete; a still-running container is terminated and its stopped/removed state must be confirmed. An ambiguous inspect result is treated as unresolved. This protects the result boundary against a Podman client exiting independently of the container lifecycle.
 
 This reconciliation is a local synchronous safeguard, not yet a durable orphan sweeper: a host crash, machine restart, or supervisor process kill can occur before cleanup completes. A future worker daemon should persist execution/container identity before launch and run startup plus periodic orphan reconciliation. The current supervisor is still not exposed as a production execution backend, and live Podman/gVisor integration tests remain a release gate.
+
+
+## Durable execution records and recovery
+
+The execution registry is separate from workflow task leases. It records a deterministic `harness-<24 lowercase hex>` container name and commits a `prepared` launch intent before the supervisor attempts to start Podman. State transitions are constrained to:
+
+- `prepared → running`
+- `prepared/running → terminating`
+- `prepared/running/terminating → succeeded/failed`
+
+Terminal records cannot be rewritten. A successful record requires exit code 0 and no failure reason. Failed records require a bounded, non-empty reason. The SQLite database uses WAL and `synchronous=FULL`, and is strictly a local single-host registry.
+
+The explicit recovery command is:
+
+```bash
+cargo run -- runner recover .harness-arena/executions.sqlite /usr/bin/podman 2000
+```
+
+Recovery reads only unresolved registry entries, validates each persisted container name against the Harness Arena naming scheme, checks existence, force-removes owned containers, verifies they are gone, and marks interrupted work failed. If the container is still present, Podman cannot be controlled, or absence cannot be confirmed, the record remains unresolved and the command exits non-zero. Unregistered containers are not enumerated or touched.
+
+Recovery is currently an explicit bounded CLI operation, not a continuously running daemon or automatic startup hook. A host crash can therefore leave containers until the operator or service supervisor runs recovery. The recovery command intentionally does not infer success from a missing container: an interrupted execution has no trustworthy exit status or evidence. SQLite remains unsuitable as shared state across multiple Cloud Run instances; a future multi-host deployment needs a transactional shared database such as Cloud SQL/PostgreSQL.
