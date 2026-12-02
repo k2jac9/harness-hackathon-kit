@@ -42,9 +42,8 @@ pub fn stage_inputs(
         }
         Ok(_) => {}
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            fs::create_dir_all(staging_root).map_err(|e| {
-                RunnerError::Backend(format!("cannot create staging root: {e}"))
-            })?;
+            fs::create_dir_all(staging_root)
+                .map_err(|e| RunnerError::Backend(format!("cannot create staging root: {e}")))?;
         }
         Err(error) => {
             return Err(RunnerError::Backend(format!(
