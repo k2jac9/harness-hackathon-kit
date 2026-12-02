@@ -58,6 +58,33 @@ impl PodmanRunscBackend {
             registry,
         })
     }
+
+    fn finalize_prelaunch_failure(
+        &self,
+        spec: &ExecutionSpec,
+        error: RunnerError,
+    ) -> RunnerError {
+        let reason: String = error.to_string().chars().take(4000).collect();
+        match artifact_staging::cleanup_execution(&self.staging_root, &spec.execution_id) {
+            Ok(_) => match self.registry.mark_terminal(
+                &spec.execution_id,
+                false,
+                None,
+                Some(&reason),
+            ) {
+                Ok(()) => error,
+                Err(registry_error) => RunnerError::Backend(format!(
+                    "{error}; could not finalize pre-launch failure record: {registry_error}"
+                )),
+            },
+            Err(cleanup_error) => {
+                let _ = self.registry.mark_terminating(&spec.execution_id);
+                RunnerError::Backend(format!(
+                    "{error}; artifact cleanup remains unresolved: {cleanup_error}"
+                ))
+            }
+        }
+    }
 }
 
 impl ExecutionBackend for PodmanRunscBackend {
@@ -90,6 +117,8 @@ impl ExecutionBackend for PodmanRunscBackend {
     }
 
     fn execute(&self, spec: &ExecutionSpec) -> Result<ExecutionResult, RunnerError> {
+        crate::execution_runner::validate_spec(spec)?;
+
         // Never pull an image implicitly. Operators must pre-stage the exact,
         // digest-pinned image and this check must succeed locally.
         let image = Command::new(&self.podman)
@@ -105,16 +134,21 @@ impl ExecutionBackend for PodmanRunscBackend {
             ));
         }
 
+        // Persist ownership before creating the per-execution staging directory.
+        // A crash during staging is therefore visible to the recovery sweep.
+        let container_name = ExecutionRegistry::container_name_for(&spec.execution_id)
+            .map_err(RunnerError::InvalidSpec)?;
+        self.registry
+            .register_launch(&spec.execution_id, &container_name)
+            .map_err(RunnerError::Backend)?;
+
         let staged = match artifact_staging::stage_inputs(
             spec,
             &self.artifact_source_root,
             &self.staging_root,
         ) {
             Ok(staged) => staged,
-            Err(error) => {
-                let _ = artifact_staging::cleanup_execution(&self.staging_root, &spec.execution_id);
-                return Err(error);
-            }
+            Err(error) => return Err(self.finalize_prelaunch_failure(spec, error)),
         };
         let plan = match podman_runsc::build_plan_with_staged_inputs(
             spec,
@@ -125,12 +159,14 @@ impl ExecutionBackend for PodmanRunscBackend {
             &staged,
         ) {
             Ok(plan) => plan,
-            Err(error) => {
-                let _ = artifact_staging::cleanup_execution(&self.staging_root, &spec.execution_id);
-                return Err(error);
-            }
+            Err(error) => return Err(self.finalize_prelaunch_failure(spec, error)),
         };
 
-        process_supervisor::execute_registered(&plan, spec, &self.registry, &self.staging_root)
+        process_supervisor::execute_prepared(
+            &plan,
+            spec,
+            &self.registry,
+            &self.staging_root,
+        )
     }
 }
