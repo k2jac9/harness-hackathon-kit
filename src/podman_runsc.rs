@@ -101,6 +101,7 @@ pub fn build_plan_with_staged_inputs(
 
     let name_digest = Sha256::digest(spec.execution_id.as_bytes());
     let container_name = format!("harness-{}", hex_prefix(&name_digest, 24));
+    let execution_digest = hex_prefix(&name_digest, 64);
     let cpu = format!("{:.3}", spec.limits.cpu_millis as f64 / 1000.0);
     let memory = spec.limits.memory_bytes.to_string();
     let timeout_seconds = spec.limits.wall_time_ms.saturating_add(999) / 1000;
@@ -108,6 +109,8 @@ pub fn build_plan_with_staged_inputs(
         "run".into(),
         "--rm".into(),
         format!("--name={container_name}"),
+        "--label=io.harness-arena.managed=true".into(),
+        format!("--label=io.harness-arena.execution-sha256={execution_digest}"),
         "--pull=never".into(),
         format!("--runtime={runsc_binary}"),
         "--runtime-flag=network=none".into(),
@@ -197,7 +200,8 @@ mod tests {
         .unwrap();
         for required in [
             "--pull=never",
-            "--pull=never",
+            "--label=io.harness-arena.managed=true",
+            &format!("--label=io.harness-arena.execution-sha256={}", hex_prefix(&Sha256::digest(spec().execution_id.as_bytes()), 64)),
             "--runtime=/usr/bin/runsc",
             "--runtime-flag=network=none",
             "--runtime-flag=oci-seccomp",
@@ -220,6 +224,8 @@ mod tests {
             );
         }
         assert!(plan.container_name.starts_with("harness-"));
+        assert!(plan.args.iter().any(|arg| arg == "--label=io.harness-arena.managed=true"));
+        assert!(plan.args.iter().any(|arg| arg.starts_with("--label=io.harness-arena.execution-sha256=")));
         assert!(plan
             .args
             .iter()
