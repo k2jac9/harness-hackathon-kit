@@ -3,7 +3,7 @@ use sha2::{Digest, Sha256};
 use std::{
     fs::{File, OpenOptions},
     os::fd::AsRawFd,
-    os::unix::fs::{MetadataExt, OpenOptionsExt},
+    os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -96,7 +96,8 @@ impl ExecutionRegistry {
         {
             return Err("execution registry must be a regular file owned by the runner user".into());
         }
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
+        database_file
+            .set_permissions(std::fs::Permissions::from_mode(0o600))
             .map_err(|error| format!("secure execution registry permissions: {error}"))?;
         drop(database_file);
 
