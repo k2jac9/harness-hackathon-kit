@@ -204,12 +204,7 @@ pub(crate) fn read_seccomp_profile(path: &Path) -> Result<Value, String> {
     let default_action = value.get("defaultAction").and_then(Value::as_str);
     if !matches!(
         default_action,
-        Some(
-            "SCMP_ACT_ERRNO"
-                | "SCMP_ACT_KILL"
-                | "SCMP_ACT_KILL_PROCESS"
-                | "SCMP_ACT_TRAP"
-        )
+        Some("SCMP_ACT_ERRNO" | "SCMP_ACT_KILL" | "SCMP_ACT_KILL_PROCESS" | "SCMP_ACT_TRAP")
     ) {
         return Err(
             "seccomp profile defaultAction must deny unlisted syscalls (SCMP_ACT_ERRNO, SCMP_ACT_KILL, SCMP_ACT_KILL_PROCESS, or SCMP_ACT_TRAP)"
