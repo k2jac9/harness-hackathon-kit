@@ -1,4 +1,7 @@
-use crate::execution_registry::{ExecutionRecord, ExecutionRegistry};
+use crate::{
+    artifact_staging,
+    execution_registry::{ExecutionRecord, ExecutionRegistry},
+};
 use sha2::{Digest, Sha256};
 use std::{
     io::Read,
@@ -175,6 +178,7 @@ fn reconcile_record(
     admin: &impl ContainerAdmin,
     registry: &ExecutionRegistry,
     record: &ExecutionRecord,
+    staging_root: Option<&Path>,
 ) -> Result<bool, String> {
     // Revalidate persisted identifiers before invoking any container command.
     ExecutionRegistry::validate_identity(&record.execution_id, &record.container_name)?;
@@ -200,6 +204,12 @@ fn reconcile_record(
         }
     }
 
+    // Artifact cleanup precedes terminalization. If cleanup fails, the record
+    // remains unresolved and a later recovery pass can retry this cleanup.
+    if let Some(root) = staging_root {
+        artifact_staging::cleanup_execution(root, &record.execution_id)
+            .map_err(|error| error.to_string())?;
+    }
     let reason = if existed {
         "startup recovery removed an identity-verified orphan container"
     } else {
@@ -215,6 +225,7 @@ pub fn recover_unresolved(
     podman_binary: &Path,
     registry: &ExecutionRegistry,
     command_timeout: Duration,
+    staging_root: Option<&Path>,
 ) -> Result<RecoveryReport, String> {
     if !podman_binary.is_absolute() || !podman_binary.is_file() {
         return Err("Podman recovery executable must be an existing absolute file".into());
@@ -226,17 +237,25 @@ pub fn recover_unresolved(
         executable: podman_binary.to_string_lossy().into_owned(),
         timeout: command_timeout,
     };
-    recover_with_admin(&admin, registry)
+    recover_with_admin_and_cleanup(&admin, registry, staging_root)
 }
 
 fn recover_with_admin(
     admin: &impl ContainerAdmin,
     registry: &ExecutionRegistry,
 ) -> Result<RecoveryReport, String> {
+    recover_with_admin_and_cleanup(admin, registry, None)
+}
+
+fn recover_with_admin_and_cleanup(
+    admin: &impl ContainerAdmin,
+    registry: &ExecutionRegistry,
+    staging_root: Option<&Path>,
+) -> Result<RecoveryReport, String> {
     let records = registry.unresolved()?;
     let mut report = RecoveryReport::default();
     for record in records {
-        match reconcile_record(admin, registry, &record) {
+        match reconcile_record(admin, registry, &record, staging_root) {
             Ok(true) => report.reconciled += 1,
             Ok(false) => report.already_absent += 1,
             Err(error) => report
