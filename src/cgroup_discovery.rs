@@ -1,3 +1,4 @@
+use crate::podman_runsc;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -42,7 +43,10 @@ pub fn discover(podman: &Path, container_name: &str) -> Result<PathBuf, Discover
             "container name contains unsupported characters".into(),
         ));
     }
-    let output = Command::new(podman)
+    let mut command = Command::new(podman);
+    podman_runsc::sanitize_podman_command(&mut command);
+    let output = command
+        .arg("--remote=false")
         .args(["inspect", "--format", "{{.State.Pid}}", container_name])
         .stdin(Stdio::null())
         .output()
