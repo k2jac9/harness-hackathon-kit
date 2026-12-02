@@ -243,7 +243,7 @@ Recovery is currently an explicit bounded CLI operation, not a continuously runn
 
 ## Experimental local execution and release gate
 
-The local Podman + gVisor backend is exposed as an explicitly opt-in command:
+The local Podman + gVisor backend is exposed as an explicitly opt-in command. Podman control calls force local mode (`--remote=false`) and remove ambient variables that can redirect Podman to a remote service or override its local configuration. Execution-spec environment values are passed to the container with explicit `--env=KEY=VALUE` arguments, not injected into the host Podman process; values are therefore non-secret by contract and redacted from diagnostic launch plans:
 
 ```bash
 HARNESS_ARENA_ENABLE_EXPERIMENTAL_RUNNER=1 cargo run -- runner execute \
