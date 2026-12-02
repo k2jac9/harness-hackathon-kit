@@ -413,7 +413,11 @@ mod tests {
         let name = container_name("live-runner");
         registry.register_launch("live-runner", &name).unwrap();
         let admin = FakeAdmin::default();
-        admin.existing.lock().unwrap().insert(name, identity("live-runner", 'd'));
+        admin
+            .existing
+            .lock()
+            .unwrap()
+            .insert(name, identity("live-runner", 'd'));
 
         let report = recover_with_admin(&admin, &registry).unwrap();
         assert_eq!(report.unresolved.len(), 1);
