@@ -1,8 +1,8 @@
 use serde_json::Value;
 use std::{
-    fs,
+    fs::{self, OpenOptions},
     io::Read,
-    os::unix::{fs::PermissionsExt, process::CommandExt},
+    os::unix::{fs::{MetadataExt, OpenOptionsExt, PermissionsExt}, process::CommandExt},
     path::Path,
     process::{Child, Command, Output, Stdio},
     thread,
@@ -32,12 +32,7 @@ pub fn run(podman: &Path, runsc: &Path, seccomp: &Path) -> Report {
     executable(&mut checks, "Podman binary", podman);
     executable(&mut checks, "gVisor runsc binary", runsc);
 
-    let profile = fs::symlink_metadata(seccomp)
-        .ok()
-        .filter(|metadata| !metadata.file_type().is_symlink() && metadata.is_file())
-        .filter(|metadata| metadata.len() <= 1024 * 1024)
-        .and_then(|_| fs::read(seccomp).ok())
-        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
+    let profile = read_seccomp_profile(seccomp).ok();
     checks.push(Check {
         name: "Seccomp profile",
         passed: matches!(profile, Some(Value::Object(_))),
@@ -169,7 +164,44 @@ pub fn run(podman: &Path, runsc: &Path, seccomp: &Path) -> Report {
     Report { checks }
 }
 
-pub(crate) fn kill_process_group(pid: u32) {
+pub(crate) fn read_seccomp_profile(path: &Path) -> Result<Value, String> {
+    const MAX_PROFILE_BYTES: u64 = 1024 * 1024;
+    let mut options = OpenOptions::new();
+    options
+        .read(true)
+        .custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    let file = options
+        .open(path)
+        .map_err(|error| format!("cannot safely open seccomp profile: {error}"))?;
+    let metadata = file
+        .metadata()
+        .map_err(|error| format!("cannot inspect seccomp profile: {error}"))?;
+    if !metadata.is_file() || metadata.len() > MAX_PROFILE_BYTES {
+        return Err("seccomp profile must be a regular file no larger than 1 MiB".into());
+    }
+    let uid = metadata.uid();
+    if uid != 0 && uid != unsafe { libc::geteuid() } {
+        return Err("seccomp profile must be owned by root or the runner user".into());
+    }
+    if metadata.mode() & 0o022 != 0 {
+        return Err("seccomp profile must not be group- or world-writable".into());
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_PROFILE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| format!("cannot read seccomp profile: {error}"))?;
+    if bytes.len() as u64 > MAX_PROFILE_BYTES {
+        return Err("seccomp profile exceeds the 1 MiB read limit".into());
+    }
+    let value = serde_json::from_slice::<Value>(&bytes)
+        .map_err(|error| format!("seccomp profile is not valid JSON: {error}"))?;
+    if !value.is_object() {
+        return Err("seccomp profile must be a JSON object".into());
+    }
+    Ok(value)
+}
+
+fn kill_process_group(pid: u32) {
     // Kill descendants as well as the direct host-probe child; otherwise an
     // inherited pipe handle can keep reader threads blocked after a timeout.
     unsafe {
@@ -337,6 +369,44 @@ mod tests {
     fn accepts_initial_host_user_namespace_for_rootless_podman() {
         assert_eq!(parse_map("0 0 4294967295"), Some((0, 0, 4294967295)));
         assert_eq!(parse_map("0 1000 65536"), Some((0, 1000, 65536)));
+    }
+
+    #[test]
+    fn seccomp_profile_uses_a_regular_private_non_symlink_file() {
+        let root = std::env::temp_dir().join(format!(
+            "harness-seccomp-profile-{}-regular",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let profile = root.join("profile.json");
+        fs::write(&profile, br#"{"defaultAction":"SCMP_ACT_ERRNO"}"#).unwrap();
+        let parsed = read_seccomp_profile(&profile).unwrap();
+        assert!(parsed.is_object());
+
+        #[cfg(unix)]
+        {
+            let link = root.join("profile-link.json");
+            std::os::unix::fs::symlink(&profile, &link).unwrap();
+            assert!(read_seccomp_profile(&link).is_err());
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn seccomp_profile_rejects_oversized_and_non_object_json() {
+        let root = std::env::temp_dir().join(format!(
+            "harness-seccomp-profile-{}-bounds",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let profile = root.join("profile.json");
+        fs::write(&profile, b"[]").unwrap();
+        assert!(read_seccomp_profile(&profile).is_err());
+        fs::write(&profile, vec![b' '; 1024 * 1024 + 1]).unwrap();
+        assert!(read_seccomp_profile(&profile).is_err());
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
