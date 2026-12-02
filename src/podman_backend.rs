@@ -1,12 +1,10 @@
 use crate::{
     artifact_staging,
+    execution_registry::ExecutionRegistry,
     execution_runner::{
         BackendCapabilities, ExecutionBackend, ExecutionResult, ExecutionSpec, RunnerError,
     },
-    host_preflight,
-    podman_runsc,
-    process_supervisor,
-    execution_registry::ExecutionRegistry,
+    host_preflight, podman_runsc, process_supervisor,
 };
 use std::{
     path::{Path, PathBuf},
@@ -133,11 +131,6 @@ impl ExecutionBackend for PodmanRunscBackend {
             }
         };
 
-        process_supervisor::execute_registered(
-            &plan,
-            spec,
-            &self.registry,
-            &self.staging_root,
-        )
+        process_supervisor::execute_registered(&plan, spec, &self.registry, &self.staging_root)
     }
 }
