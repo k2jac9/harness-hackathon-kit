@@ -204,3 +204,17 @@ cargo run -- runner cgroup-container /usr/bin/podman <container-name>
 ```
 
 The resolver accepts only a simple container name, requires a unified cgroup v2 entry, resolves paths beneath a cgroup2 mount, and requires the cgroup metrics files. The supervisor now attempts a cgroup discovery and kernel snapshot every 50 ms while Podman is running. Its result carries the last successful snapshot, including memory and process peaks, current process count, CPU usage and OOM/limit event counters. The snapshot remains optional because very short workloads can exit before a cgroup is observable, and Podman `--rm` may remove the cgroup before the final read. Missing data is never replaced with zero. The runner is still not wired to a public execution command or a production backend.
+
+
+## Supervised execution results and cleanup reconciliation
+
+The Podman supervisor converts its bounded stdout/stderr capture and last successful cgroup v2 sample into the shared `ExecutionResult` contract:
+
+- `output_bytes` is the total number of bytes observed across stdout and stderr, including bytes discarded after the retention cap.
+- `peak_memory_bytes`, `process_count`, `cpu_usage_usec`, and `oom_kill_events` are optional. They remain unavailable when the kernel cgroup could not be sampled; unavailable values are never reported as zero.
+- `memory_limit_exceeded` is derived from cgroup memory-limit and OOM-kill event counters.
+- Finalization refuses to produce an execution result if container termination is unresolved.
+
+When a real `podman run` client exits, the supervisor inspects the named container. A stopped or already-removed container is reconciled as complete; a still-running container is terminated and its stopped/removed state must be confirmed. An ambiguous inspect result is treated as unresolved. This protects the result boundary against a Podman client exiting independently of the container lifecycle.
+
+This reconciliation is a local synchronous safeguard, not yet a durable orphan sweeper: a host crash, machine restart, or supervisor process kill can occur before cleanup completes. A future worker daemon should persist execution/container identity before launch and run startup plus periodic orphan reconciliation. The current supervisor is still not exposed as a production execution backend, and live Podman/gVisor integration tests remain a release gate.
