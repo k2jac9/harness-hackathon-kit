@@ -212,6 +212,10 @@ pub fn execute(
 
     let mut command = Command::new(&plan.executable);
     podman_runsc::sanitize_podman_command(&mut command);
+    // Give the Podman client and any host-side helpers it starts a dedicated
+    // process group. We can then close inherited capture pipes on every exit
+    // path without touching the caller's process group.
+    command.process_group(0);
     if plan.args.first().is_some_and(|argument| argument == "run") {
         command.arg("--remote=false");
     }
@@ -224,14 +228,28 @@ pub fn execute(
     let mut child = command
         .spawn()
         .map_err(|error| RunnerError::Backend(format!("cannot start Podman: {error}")))?;
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| RunnerError::Backend("Podman stdout pipe is unavailable".into()))?;
-    let stderr = child
-        .stderr
-        .take()
-        .ok_or_else(|| RunnerError::Backend("Podman stderr pipe is unavailable".into()))?;
+    let stdout = match child.stdout.take() {
+        Some(stdout) => stdout,
+        None => {
+            host_preflight::kill_process_group(child.id());
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(RunnerError::Backend(
+                "Podman stdout pipe is unavailable".into(),
+            ));
+        }
+    };
+    let stderr = match child.stderr.take() {
+        Some(stderr) => stderr,
+        None => {
+            host_preflight::kill_process_group(child.id());
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(RunnerError::Backend(
+                "Podman stderr pipe is unavailable".into(),
+            ));
+        }
+    };
 
     let budget = Arc::new(OutputBudget::new(max_output_bytes));
     let stdout_budget = Arc::clone(&budget);
@@ -249,6 +267,9 @@ pub fn execute(
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => {
+                // The client may leave host-side helpers holding our output
+                // pipes open. Reap that process group before joining readers.
+                host_preflight::kill_process_group(child.id());
                 // A Podman client can exit while a container remains running
                 // (for example after an interrupted client lifecycle). Only
                 // real Podman run plans are reconciled; unit-test shims are not.
@@ -265,8 +286,11 @@ pub fn execute(
             Ok(None) => {}
             Err(error) => {
                 termination_confirmed = terminate_container(plan);
+                host_preflight::kill_process_group(child.id());
                 let _ = child.kill();
                 let _ = child.wait();
+                let _ = join_capture(stdout_reader, "stdout");
+                let _ = join_capture(stderr_reader, "stderr");
                 return Err(RunnerError::Backend(format!(
                     "cannot supervise Podman process: {error}; container termination confirmed: {termination_confirmed}"
                 )));
@@ -291,6 +315,7 @@ pub fn execute(
 
         if budget.exceeded() {
             termination_confirmed = terminate_container(plan);
+            host_preflight::kill_process_group(child.id());
             let _ = child.kill();
             let status = child
                 .wait()
@@ -308,6 +333,7 @@ pub fn execute(
         if started.elapsed() >= deadline {
             timed_out = true;
             termination_confirmed = terminate_container(plan);
+            host_preflight::kill_process_group(child.id());
             let _ = child.kill();
             let status = child
                 .wait()
@@ -684,6 +710,25 @@ mod tests {
         assert_eq!(result.stdout.bytes, b"out");
         assert_eq!(result.stderr.bytes, b"err");
         assert!(!result.output_limit_exceeded);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn closes_inherited_capture_pipes_when_podman_client_exits() {
+        let started = Instant::now();
+        let result = execute(
+            &plan("/bin/sh", &["-c", "/bin/sleep 30 & printf done"]),
+            2_000,
+            64,
+        )
+        .unwrap();
+
+        assert_eq!(result.exit_code, Some(0));
+        assert_eq!(result.stdout.bytes, b"done");
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "capture readers waited for a background descendant to close inherited pipes"
+        );
     }
 
     #[cfg(unix)]
