@@ -92,7 +92,9 @@ impl ExecutionRegistry {
                     updated_at_ms INTEGER NOT NULL,
                     exit_code INTEGER,
                     failure_reason TEXT,
-                    owner_pid INTEGER NOT NULL DEFAULT 0
+                    owner_pid INTEGER NOT NULL DEFAULT 0,
+                    owner_start_time_ticks INTEGER,
+                    owner_boot_id TEXT
                 );
                 CREATE INDEX IF NOT EXISTS executions_by_state
                     ON executions(state, updated_at_ms);",
@@ -562,6 +564,25 @@ mod tests {
         assert_eq!(migrated.owner_pid, 0);
         assert_eq!(registry.unresolved().unwrap().len(), 1);
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn recovery_lock_serializes_sweepers_and_releases_on_drop() {
+        let path = std::env::temp_dir().join(format!(
+            "harness-recovery-lock-{}-{}.sqlite",
+            std::process::id(),
+            NEXT_ID.fetch_add(1, Ordering::Relaxed)
+        ));
+        let first_registry = ExecutionRegistry::open(&path).unwrap();
+        let second_registry = ExecutionRegistry::open(&path).unwrap();
+        let first_lock = first_registry.acquire_recovery_lock().unwrap();
+        assert!(second_registry.acquire_recovery_lock().is_err());
+        drop(first_lock);
+        assert!(second_registry.acquire_recovery_lock().is_ok());
+        let mut lock_path = path.as_os_str().to_os_string();
+        lock_path.push(".recovery.lock");
+        let _ = std::fs::remove_file(PathBuf::from(lock_path));
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]
