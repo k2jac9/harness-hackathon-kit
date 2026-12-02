@@ -678,7 +678,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn workload_environment_is_not_injected_into_the_host_podman_process() {
+    fn container_environment_arguments_do_not_modify_host_environment() {
         use std::os::unix::fs::PermissionsExt;
 
         let script =
@@ -692,16 +692,12 @@ mod tests {
         permissions.set_mode(0o700);
         std::fs::set_permissions(&script, permissions).unwrap();
 
-        let mut launch = plan(script.to_str().unwrap(), &["ignored"]);
-        launch.environment = vec![(
-            "HARNESS_ARENA_UNTRUSTED_TEST_ENV".into(),
-            "workload-value-must-not-leak".into(),
-        )];
-        let result = execute(&launch, 2_000, 64).unwrap();
-        assert_ne!(
-            result.stdout.bytes, b"workload-value-must-not-leak",
-            "workload environment leaked into the host-side process"
+        let mut launch = plan(
+            script.to_str().unwrap(),
+            &["--env=HARNESS_ARENA_UNTRUSTED_TEST_ENV=container-only"],
         );
+        let result = execute(&launch, 2_000, 64).unwrap();
+        assert_eq!(result.stdout.bytes, b"unset");
         std::fs::remove_file(script).unwrap();
     }
 
