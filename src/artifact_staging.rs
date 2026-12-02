@@ -125,20 +125,18 @@ pub fn stage_inputs(
             .metadata()
             .map_err(|e| RunnerError::Backend(format!("cannot inspect artifact size: {e}")))?
             .len();
-        if source_size > MAX_ARTIFACT_BYTES {
+        let remaining_total = MAX_TOTAL_STAGED_BYTES.saturating_sub(total_staged_bytes);
+        let input_limit = MAX_ARTIFACT_BYTES.min(remaining_total);
+        if source_size > input_limit {
             return Err(RunnerError::InvalidSpec(
-                "artifact exceeds the 512 MiB per-file staging limit".into(),
+                if remaining_total < MAX_ARTIFACT_BYTES {
+                    "inputs exceed the 1 GiB total staging limit".into()
+                } else {
+                    "artifact exceeds the 512 MiB per-file staging limit".into()
+                },
             ));
         }
-        total_staged_bytes = total_staged_bytes
-            .checked_add(source_size)
-            .ok_or_else(|| RunnerError::InvalidSpec("total artifact size overflow".into()))?;
-        if total_staged_bytes > MAX_TOTAL_STAGED_BYTES {
-            return Err(RunnerError::InvalidSpec(
-                "inputs exceed the 1 GiB total staging limit".into(),
-            ));
-        }
-        let actual = digest_reader(&mut source_file, MAX_ARTIFACT_BYTES)?;
+        let actual = digest_reader(&mut source_file, input_limit)?;
         if actual != input.sha256 {
             return Err(RunnerError::InvalidSpec(format!(
                 "artifact digest mismatch for {}",
@@ -154,12 +152,16 @@ pub fn stage_inputs(
             })?;
             if metadata.file_type().is_symlink()
                 || !metadata.is_file()
+                || metadata.len() > input_limit
                 || digest_file(&destination)? != input.sha256
             {
                 return Err(RunnerError::Backend(
                     "existing staged artifact is not trustworthy".into(),
                 ));
             }
+            total_staged_bytes = total_staged_bytes
+                .checked_add(metadata.len())
+                .ok_or_else(|| RunnerError::InvalidSpec("total artifact size overflow".into()))?;
         } else {
             source_file
                 .seek(SeekFrom::Start(0))
@@ -170,14 +172,18 @@ pub fn stage_inputs(
                 .open(&destination)
                 .map_err(|e| RunnerError::Backend(format!("cannot create staged artifact: {e}")))?;
             let copied = std::io::copy(
-                &mut source_file.take(MAX_ARTIFACT_BYTES + 1),
+                &mut source_file.take(input_limit.saturating_add(1)),
                 &mut destination_file,
             )
             .map_err(|e| RunnerError::Backend(format!("cannot stage artifact: {e}")))?;
-            if copied > MAX_ARTIFACT_BYTES {
+            if copied > input_limit {
                 let _ = fs::remove_file(&destination);
                 return Err(RunnerError::InvalidSpec(
-                    "artifact grew beyond the 512 MiB staging limit".into(),
+                    if remaining_total < MAX_ARTIFACT_BYTES {
+                        "inputs grew beyond the 1 GiB total staging limit".into()
+                    } else {
+                        "artifact grew beyond the 512 MiB per-file staging limit".into()
+                    },
                 ));
             }
             destination_file
@@ -189,6 +195,9 @@ pub fn stage_inputs(
                     "staged artifact changed during copy".into(),
                 ));
             }
+            total_staged_bytes = total_staged_bytes
+                .checked_add(copied)
+                .ok_or_else(|| RunnerError::InvalidSpec("total artifact size overflow".into()))?;
         }
 
         #[cfg(unix)]
