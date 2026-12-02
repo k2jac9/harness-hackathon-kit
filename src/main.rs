@@ -332,19 +332,22 @@ fn run() -> Result<(), String> {
                 serde_json::to_string_pretty(&progress).map_err(|error| error.to_string())?
             );
         }
-        Some("runner") if args.len() == 6 && args[2] == "recover" => {
+        Some("runner") if (args.len() == 6 || args.len() == 7) && args[2] == "recover" => {
             let timeout_ms = args[5]
                 .parse::<u64>()
                 .map_err(|_| "recovery timeout must be an integer number of milliseconds")?;
             let registry = execution_registry::ExecutionRegistry::open(&args[3])?;
+            let staging_root = args.get(6).map(|path| Path::new(path.as_str()));
             let report = recovery::recover_unresolved(
                 Path::new(&args[4]),
                 &registry,
                 Duration::from_millis(timeout_ms),
+                staging_root,
             )?;
             let output = serde_json::json!({
                 "reconciled": report.reconciled,
                 "already_absent": report.already_absent,
+                "artifact_cleanup_requested": staging_root.is_some(),
                 "unresolved": report.unresolved
             });
             println!(
@@ -354,6 +357,18 @@ fn run() -> Result<(), String> {
             if !report.unresolved.is_empty() {
                 return Err("one or more executions remain unresolved".into());
             }
+        }
+        Some("runner") if args.len() == 5 && args[2] == "cleanup-artifacts" => {
+            let cleaned = artifact_staging::cleanup_execution(Path::new(&args[3]), &args[4])
+                .map_err(|error| error.to_string())?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "execution_id": args[4],
+                    "removed": cleaned
+                }))
+                .map_err(|error| error.to_string())?
+            );
         }
         Some("runner") if args.len() == 6 && args[2] == "preflight" => {
             let report = host_preflight::run(
@@ -507,7 +522,7 @@ fn run() -> Result<(), String> {
         }
         _ => {
             return Err(
-                "usage: harness-arena validate <challenge.json> | score <challenge.json> <result.json> | workflow validate <workflow.json> | workflow ready <workflow.json> [events.jsonl] | workflow replay <workflow.json> <events.jsonl> | workflow claim <workflow.json> <events.jsonl> <task_id> <agent_id> | workflow complete <workflow.json> <events.jsonl> <task_id> <agent_id> <evidence_ref...> | workflow fail <workflow.json> <events.jsonl> <task_id> <agent_id> <reason> | workflow db-ready <workflow.json> <db.sqlite> | db-replay <workflow.json> <db.sqlite> | db-claim <workflow.json> <db.sqlite> <task_id> <agent_id> | db-heartbeat <workflow.json> <db.sqlite> <task_id> <agent_id> | db-complete <workflow.json> <db.sqlite> <task_id> <agent_id> <evidence_ref...> | db-fail <workflow.json> <db.sqlite> <task_id> <agent_id> <reason> | adapter mock <request.json> | runner validate <execution-spec.json> | runner cgroup-snapshot <cgroup-v2-directory> | runner cgroup-container <podman-absolute-path> <container-name> | runner recover <registry.sqlite> <podman-absolute-path> <timeout-ms> | runner preflight <podman-absolute-path> <runsc-absolute-path> <seccomp-profile> | runner plan <execution-spec.json> <podman-absolute-path> <runsc-absolute-path> <seccomp-absolute-path> | runner stage-plan <execution-spec.json> <artifact-source-root> <staging-root> <podman-absolute-path> <runsc-absolute-path> <seccomp-absolute-path> | protocol validate-request <request.json> | protocol validate-response <request.json> <response.json>"
+                "usage: harness-arena validate <challenge.json> | score <challenge.json> <result.json> | workflow validate <workflow.json> | workflow ready <workflow.json> [events.jsonl] | workflow replay <workflow.json> <events.jsonl> | workflow claim <workflow.json> <events.jsonl> <task_id> <agent_id> | workflow complete <workflow.json> <events.jsonl> <task_id> <agent_id> <evidence_ref...> | workflow fail <workflow.json> <events.jsonl> <task_id> <agent_id> <reason> | workflow db-ready <workflow.json> <db.sqlite> | db-replay <workflow.json> <db.sqlite> | db-claim <workflow.json> <db.sqlite> <task_id> <agent_id> | db-heartbeat <workflow.json> <db.sqlite> <task_id> <agent_id> | db-complete <workflow.json> <db.sqlite> <task_id> <agent_id> <evidence_ref...> | db-fail <workflow.json> <db.sqlite> <task_id> <agent_id> <reason> | adapter mock <request.json> | runner validate <execution-spec.json> | runner cgroup-snapshot <cgroup-v2-directory> | runner cgroup-container <podman-absolute-path> <container-name> | runner recover <registry.sqlite> <podman-absolute-path> <timeout-ms> [staging-root] | runner cleanup-artifacts <staging-root> <execution-id> | runner preflight <podman-absolute-path> <runsc-absolute-path> <seccomp-profile> | runner plan <execution-spec.json> <podman-absolute-path> <runsc-absolute-path> <seccomp-absolute-path> | runner stage-plan <execution-spec.json> <artifact-source-root> <staging-root> <podman-absolute-path> <runsc-absolute-path> <seccomp-absolute-path> | protocol validate-request <request.json> | protocol validate-response <request.json> <response.json>"
                     .into(),
             );
         }
