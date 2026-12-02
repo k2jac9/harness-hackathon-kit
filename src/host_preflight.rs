@@ -1,9 +1,12 @@
 use serde_json::Value;
 use std::{
     fs,
+    io::Read,
     os::unix::fs::PermissionsExt,
     path::Path,
-    process::{Command, Stdio},
+    process::{Child, Command, Output, Stdio},
+    thread,
+    time::{Duration, Instant},
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -88,11 +91,10 @@ pub fn run(podman: &Path, runsc: &Path, seccomp: &Path) -> Report {
 
     let mut podman_info = Command::new(podman);
     crate::podman_runsc::sanitize_podman_command(&mut podman_info);
-    let info = podman_info
+    podman_info
         .arg("--remote=false")
-        .args(["info", "--format", "json"])
-        .stdin(Stdio::null())
-        .output();
+        .args(["info", "--format", "json"]);
+    let info = bounded_output(&mut podman_info, 1024 * 1024);
     match info {
         Ok(output) if output.status.success() => {
             match serde_json::from_slice::<Value>(&output.stdout) {
@@ -139,11 +141,10 @@ pub fn run(podman: &Path, runsc: &Path, seccomp: &Path) -> Report {
         }),
     }
 
-    match Command::new(runsc)
-        .arg("--version")
-        .stdin(Stdio::null())
-        .output()
-    {
+    let mut runsc_version = Command::new(runsc);
+    crate::podman_runsc::sanitize_podman_command(&mut runsc_version);
+    runsc_version.arg("--version");
+    match bounded_output(&mut runsc_version, 64 * 1024) {
         Ok(output) if output.status.success() => checks.push(Check {
             name: "gVisor runtime",
             passed: true,
@@ -166,6 +167,75 @@ pub fn run(podman: &Path, runsc: &Path, seccomp: &Path) -> Report {
     }
 
     Report { checks }
+}
+
+fn read_pipe(pipe: impl Read, limit: usize) -> std::io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    pipe.take((limit + 1) as u64).read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
+/// Capture bounded output and enforce a wall-clock deadline for host tools.
+fn bounded_output(command: &mut Command, max_output: usize) -> Result<Output, String> {
+    const TIMEOUT: Duration = Duration::from_secs(10);
+    let mut child: Child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| format!("cannot start host preflight command: {error}"))?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| "host command stdout pipe is unavailable".to_string())?;
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| "host command stderr pipe is unavailable".to_string())?;
+    let stdout_reader = thread::spawn(move || read_pipe(stdout, max_output));
+    let stderr_reader = thread::spawn(move || read_pipe(stderr, max_output));
+    let started = Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if started.elapsed() < TIMEOUT => {
+                thread::sleep(Duration::from_millis(10));
+            }
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = stdout_reader.join();
+                let _ = stderr_reader.join();
+                return Err("host preflight command exceeded its 10-second deadline".into());
+            }
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = stdout_reader.join();
+                let _ = stderr_reader.join();
+                return Err(format!("cannot supervise host preflight command: {error}"));
+            }
+        }
+    };
+    let stdout = stdout_reader
+        .join()
+        .map_err(|_| "host stdout reader panicked".to_string())?
+        .map_err(|error| format!("cannot read host stdout: {error}"))?;
+    let stderr = stderr_reader
+        .join()
+        .map_err(|_| "host stderr reader panicked".to_string())?
+        .map_err(|error| format!("cannot read host stderr: {error}"))?;
+    if stdout.len().saturating_add(stderr.len()) > max_output {
+        return Err(format!(
+            "host preflight output exceeded the {}-byte capture limit",
+            max_output
+        ));
+    }
+    Ok(Output {
+        status,
+        stdout,
+        stderr,
+    })
 }
 
 fn executable(checks: &mut Vec<Check>, name: &'static str, path: &Path) {
