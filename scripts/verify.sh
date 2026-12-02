@@ -12,6 +12,9 @@ command -v cargo >/dev/null 2>&1 || {
 echo "==> Formatting"
 cargo fmt --all -- --check
 
+echo "==> Shell syntax"
+bash -n scripts/verify.sh scripts/integration-podman-runsc.sh
+
 echo "==> Clippy"
 cargo clippy --all-targets --all-features -- -D warnings
 
