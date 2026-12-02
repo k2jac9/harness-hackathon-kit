@@ -25,6 +25,8 @@ Start from the task brief in [templates/TASK_BRIEF.md](templates/TASK_BRIEF.md).
 - `AGENTS.md`: public, generic instructions for coding agents.
 - `docs/COMPETITION_PLAYBOOK.md`: event-day operating checklist.
 - `docs/IP_BOUNDARIES.md`: disclosure and clean-room rules.
+- `docs/LICENSING.md`: current licensing status and decision gate.
+- `docs/REPOSITORY_GOVERNANCE.md`: intended branch-protection and repository policy.
 - `src/` and `tests/`: Rust application and tests.
 - `docs/HARNESS_ARENA.md`: evaluation contract, score model, and trust boundaries.
 - `docs/MULTI_AGENT_COORDINATION.md`: role boundaries, task DAG, and handoff gates.
