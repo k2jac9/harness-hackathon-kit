@@ -10,11 +10,11 @@ mod execution_runner;
 mod host_preflight;
 #[allow(dead_code)]
 mod output_capture;
-#[allow(dead_code)]
-mod recovery;
 mod podman_runsc;
 #[allow(dead_code)]
 mod process_supervisor;
+#[allow(dead_code)]
+mod recovery;
 mod sqlite_store;
 mod worker_adapter;
 mod worker_protocol;
