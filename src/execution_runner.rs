@@ -259,8 +259,10 @@ pub fn execute_isolated<B: ExecutionBackend>(
     }
     let m = &result.measurements;
     if m.wall_time_ms > spec.limits.wall_time_ms
-        || m.peak_memory_bytes.is_some_and(|value| value > spec.limits.memory_bytes)
-        || m.process_count.is_some_and(|value| value > spec.limits.max_processes)
+        || m.peak_memory_bytes
+            .is_some_and(|value| value > spec.limits.memory_bytes)
+        || m.process_count
+            .is_some_and(|value| value > spec.limits.max_processes)
         || m.output_bytes > spec.limits.max_output_bytes
         || m.timed_out
         || m.memory_limit_exceeded
@@ -459,7 +461,9 @@ mod tests {
         measured.process_count = None;
         measured.cpu_usage_usec = None;
         measured.oom_kill_events = None;
-        let backend = TestBackend { measurements: measured };
+        let backend = TestBackend {
+            measurements: measured,
+        };
         assert!(execute_isolated(&backend, &spec()).is_ok());
     }
 
