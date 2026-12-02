@@ -301,6 +301,7 @@ impl ExecutionRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sha2::{Digest, Sha256};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
@@ -314,12 +315,23 @@ mod tests {
         ExecutionRegistry::open(path).unwrap()
     }
 
-    const CONTAINER: &str = "harness-0123456789abcdef01234567";
+    fn container_name(execution_id: &str) -> String {
+        let digest = Sha256::digest(execution_id.as_bytes());
+        format!(
+            "harness-{}",
+            digest[..12]
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>()
+        )
+    }
 
     #[test]
     fn persists_launch_intent_before_execution() {
         let registry = registry();
-        let record = registry.register_launch("exec-1", CONTAINER).unwrap();
+        let record = registry
+            .register_launch("exec-1", &container_name("exec-1"))
+            .unwrap();
         assert_eq!(record.state, ExecutionState::Prepared);
         assert_eq!(registry.unresolved().unwrap().len(), 1);
     }
@@ -327,7 +339,9 @@ mod tests {
     #[test]
     fn enforces_execution_state_transitions() {
         let registry = registry();
-        registry.register_launch("exec-2", CONTAINER).unwrap();
+        registry
+            .register_launch("exec-2", &container_name("exec-2"))
+            .unwrap();
         registry.mark_running("exec-2").unwrap();
         assert!(registry.mark_running("exec-2").is_err());
         registry.mark_terminating("exec-2").unwrap();
@@ -358,7 +372,9 @@ mod tests {
     #[test]
     fn refuses_terminal_rewrite_and_ambiguous_failure() {
         let registry = registry();
-        registry.register_launch("exec-4", CONTAINER).unwrap();
+        registry
+            .register_launch("exec-4", &container_name("exec-4"))
+            .unwrap();
         assert!(registry.mark_terminal("exec-4", false, None, None).is_err());
         registry
             .mark_terminal("exec-4", true, Some(0), None)
@@ -377,7 +393,9 @@ mod tests {
         ));
         {
             let registry = ExecutionRegistry::open(&path).unwrap();
-            registry.register_launch("exec-5", CONTAINER).unwrap();
+            registry
+                .register_launch("exec-5", &container_name("exec-5"))
+                .unwrap();
             registry.mark_running("exec-5").unwrap();
         }
         let reopened = ExecutionRegistry::open(path).unwrap();
