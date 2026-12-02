@@ -78,7 +78,10 @@ pub fn run(podman: &Path, runsc: &Path, seccomp: &Path) -> Report {
         detail: format!("available: {}", controllers.trim()),
     });
 
-    let info = Command::new(podman)
+    let mut podman_info = Command::new(podman);
+    crate::podman_runsc::sanitize_podman_command(&mut podman_info);
+    let info = podman_info
+        .arg("--remote=false")
         .args(["info", "--format", "json"])
         .stdin(Stdio::null())
         .output();
