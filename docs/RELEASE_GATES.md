@@ -22,7 +22,7 @@ Run `scripts/integration-podman-runsc.sh` on a disposable, supported Linux host 
 - rootless Podman and cgroup v2;
 - subordinate UID/GID mappings;
 - the intended gVisor `runsc` build;
-- a reviewed, non-symlink seccomp profile;
+- a reviewed, deny-by-default, non-symlink seccomp profile;
 - a pre-pulled OCI image pinned by digest and containing `/bin/true`.
 
 Record the kernel, distribution, Podman version, runsc version, seccomp profile SHA-256, image digest, and the complete redacted preflight/integration output.
