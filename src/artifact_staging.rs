@@ -462,7 +462,7 @@ mod tests {
 
         let staging_link = root.join("staging-link");
         std::os::unix::fs::symlink(&staging, &staging_link).unwrap();
-        let mut execution = spec();
+        let mut execution = spec("artifact://unused", &"a".repeat(64));
         execution.inputs.clear();
         assert!(stage_inputs(&execution, &source, &staging_link).is_err());
 
