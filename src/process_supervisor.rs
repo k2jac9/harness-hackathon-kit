@@ -6,6 +6,7 @@ use crate::{
     podman_runsc::PodmanRunscPlan,
 };
 use std::{
+    io::Read,
     path::PathBuf,
     process::{Command, ExitStatus, Stdio},
     sync::Arc,
@@ -275,75 +276,169 @@ pub fn execute(
     })
 }
 
-fn reconcile_after_client_exit(plan: &PodmanRunscPlan) -> bool {
-    let inspect = Command::new(&plan.executable)
-        .args([
-            "inspect",
-            "--format",
-            "{{.State.Running}}",
-            &plan.container_name,
-        ])
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct InspectedContainer {
+    immutable_id: String,
+    running: bool,
+}
+
+const MAX_PODMAN_INSPECT_BYTES: usize = 512;
+
+fn run_podman_bounded(
+    plan: &PodmanRunscPlan,
+    args: &[&str],
+) -> Result<(i32, Vec<u8>), String> {
+    let mut child = Command::new(&plan.executable)
+        .args(args)
         .envs(plan.environment.iter().cloned())
         .stdin(Stdio::null())
-        .output();
-    match inspect {
-        Ok(result) if result.status.success() => {
-            match String::from_utf8_lossy(&result.stdout).trim() {
-                "false" => true,
-                "true" => terminate_container(plan),
-                _ => false,
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|error| format!("cannot start Podman lifecycle command: {error}"))?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| "Podman lifecycle stdout is unavailable".to_string())?;
+    let reader = thread::spawn(move || {
+        let mut limited = stdout.take((MAX_PODMAN_INSPECT_BYTES + 1) as u64);
+        let mut bytes = Vec::new();
+        limited.read_to_end(&mut bytes).map(|_| bytes)
+    });
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(10)),
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("Podman lifecycle command exceeded its deadline".into());
+            }
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("cannot supervise Podman lifecycle command: {error}"));
             }
         }
-        Ok(result) => {
-            let error = String::from_utf8_lossy(&result.stderr).to_ascii_lowercase();
-            error.contains("no such container")
-                || error.contains("no container with name")
-                || error.contains("no container with id")
-        }
+    };
+    let bytes = reader
+        .join()
+        .map_err(|_| "Podman lifecycle output reader panicked".to_string())?
+        .map_err(|error| format!("cannot read Podman lifecycle output: {error}"))?;
+    if bytes.len() > MAX_PODMAN_INSPECT_BYTES {
+        return Err("Podman lifecycle output exceeded its fixed bound".into());
+    }
+    Ok((status.code().unwrap_or(128), bytes))
+}
+
+fn container_exists(plan: &PodmanRunscPlan, locator: &str) -> Result<bool, String> {
+    match run_podman_bounded(plan, &["container", "exists", locator])?.0 {
+        0 => Ok(true),
+        1 => Ok(false),
+        code => Err(format!(
+            "Podman container-exists returned unexpected status {code}"
+        )),
+    }
+}
+
+fn validate_container_identity(
+    plan: &PodmanRunscPlan,
+    immutable_id: &str,
+    running: &str,
+    managed: &str,
+    execution_digest: &str,
+) -> Result<InspectedContainer, String> {
+    let valid_id = immutable_id.len() == 64
+        && immutable_id
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
+    if !valid_id {
+        return Err("Podman returned an invalid immutable container ID".into());
+    }
+    if managed != "true" || execution_digest != plan.execution_digest {
+        return Err("container ownership labels do not match this execution".into());
+    }
+    let running = match running {
+        "true" => true,
+        "false" => false,
+        _ => return Err("Podman returned an invalid container running state".into()),
+    };
+    Ok(InspectedContainer {
+        immutable_id: immutable_id.to_string(),
+        running,
+    })
+}
+
+fn inspect_container(
+    plan: &PodmanRunscPlan,
+    locator: &str,
+) -> Result<Option<InspectedContainer>, String> {
+    let template = "{{.Id}}|{{.State.Running}}|{{index .Config.Labels \"io.harness-arena.managed\"}}|{{index .Config.Labels \"io.harness-arena.execution-sha256\"}}";
+    let (code, output) =
+        run_podman_bounded(plan, &["inspect", "--format", template, locator])?;
+    if code != 0 {
+        return if container_exists(plan, locator)? {
+            Err(format!("Podman inspect returned status {code} for an existing container"))
+        } else {
+            Ok(None)
+        };
+    }
+    let output = String::from_utf8(output)
+        .map_err(|_| "Podman inspect returned non-UTF-8 identity data".to_string())?;
+    let mut fields = output.trim().split('|');
+    let identity = validate_container_identity(
+        plan,
+        fields.next().unwrap_or_default(),
+        fields.next().unwrap_or_default(),
+        fields.next().unwrap_or_default(),
+        fields.next().unwrap_or_default(),
+    )?;
+    if fields.next().is_some() {
+        return Err("Podman inspect returned malformed identity data".into());
+    }
+    Ok(Some(identity))
+}
+
+fn reconcile_after_client_exit(plan: &PodmanRunscPlan) -> bool {
+    match inspect_container(plan, &plan.container_name) {
+        Ok(None) => true,
+        Ok(Some(identity)) if !identity.running => true,
+        Ok(Some(identity)) => terminate_inspected_container(plan, &identity),
         Err(_) => false,
     }
 }
 
 fn terminate_container(plan: &PodmanRunscPlan) -> bool {
-    let killed = Command::new(&plan.executable)
-        .arg("kill")
-        .arg(&plan.container_name)
-        .envs(plan.environment.iter().cloned())
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
-    if !killed.is_ok_and(|status| status.success()) {
-        return false;
+    match inspect_container(plan, &plan.container_name) {
+        Ok(None) => true,
+        Ok(Some(identity)) if !identity.running => true,
+        Ok(Some(identity)) => terminate_inspected_container(plan, &identity),
+        Err(_) => false,
     }
-    // Signal delivery is not proof of termination. Confirm stopped state or
-    // removal by Podman's --rm lifecycle before reporting success.
+}
+
+fn terminate_inspected_container(
+    plan: &PodmanRunscPlan,
+    identity: &InspectedContainer,
+) -> bool {
+    // Kill and subsequent inspections use the immutable container ID. The
+    // original reusable name is never used after its labels are verified.
+    let _ = run_podman_bounded(
+        plan,
+        &["kill", "--time", "1", &identity.immutable_id],
+    );
     let deadline = Instant::now() + Duration::from_secs(3);
     loop {
-        let inspect = Command::new(&plan.executable)
-            .args([
-                "inspect",
-                "--format",
-                "{{.State.Running}}",
-                &plan.container_name,
-            ])
-            .envs(plan.environment.iter().cloned())
-            .stdin(Stdio::null())
-            .output();
-        match inspect {
-            Ok(result)
-                if result.status.success()
-                    && String::from_utf8_lossy(&result.stdout).trim() == "false" =>
+        match inspect_container(plan, &identity.immutable_id) {
+            Ok(None) => return true,
+            Ok(Some(current))
+                if current.immutable_id == identity.immutable_id && !current.running =>
             {
                 return true;
             }
-            Ok(result) if !result.status.success() => {
-                let error = String::from_utf8_lossy(&result.stderr).to_ascii_lowercase();
-                return error.contains("no such container")
-                    || error.contains("no container with name")
-                    || error.contains("no container with id");
-            }
-            Ok(_) => {}
+            Ok(Some(current)) if current.immutable_id != identity.immutable_id => return false,
+            Ok(Some(_)) => {}
             Err(_) => return false,
         }
         if Instant::now() >= deadline {
@@ -378,6 +473,7 @@ mod tests {
             args: args.iter().map(|value| (*value).into()).collect(),
             environment: vec![("HARNESS_TEST_VALUE".into(), "safe".into())],
             container_name: "harness-test-container".into(),
+            execution_digest: "a".repeat(64),
         }
     }
 
@@ -464,6 +560,18 @@ mod tests {
             cgroup_snapshot: None,
         };
         assert!(result.into_execution_result("exec-44".into()).is_err());
+    }
+
+    #[test]
+    fn container_identity_requires_matching_harness_labels_and_immutable_id() {
+        let plan = plan("/usr/bin/podman", &[]);
+        let digest = "a".repeat(64);
+        let id = "b".repeat(64);
+        assert!(validate_container_identity(&plan, &id, "true", "true", &digest).is_ok());
+        assert!(validate_container_identity(&plan, &id, "true", "false", &digest).is_err());
+        assert!(validate_container_identity(&plan, &id, "true", "true", &"c".repeat(64)).is_err());
+        assert!(validate_container_identity(&plan, "not-an-id", "true", "true", &digest).is_err());
+        assert!(validate_container_identity(&plan, &id, "maybe", "true", &digest).is_err());
     }
 
     #[cfg(unix)]
