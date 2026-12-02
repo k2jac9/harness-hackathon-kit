@@ -636,10 +636,8 @@ mod tests {
     fn workload_environment_is_not_injected_into_the_host_podman_process() {
         use std::os::unix::fs::PermissionsExt;
 
-        let script = std::env::temp_dir().join(format!(
-            "harness-env-isolation-{}.sh",
-            std::process::id()
-        ));
+        let script =
+            std::env::temp_dir().join(format!("harness-env-isolation-{}.sh", std::process::id()));
         std::fs::write(
             &script,
             "#!/bin/sh\n/usr/bin/printenv HARNESS_ARENA_UNTRUSTED_TEST_ENV || /usr/bin/printf unset\n",
@@ -656,8 +654,7 @@ mod tests {
         )];
         let result = execute(&launch, 2_000, 64).unwrap();
         assert_ne!(
-            result.stdout.bytes,
-            b"workload-value-must-not-leak",
+            result.stdout.bytes, b"workload-value-must-not-leak",
             "workload environment leaked into the host-side process"
         );
         std::fs::remove_file(script).unwrap();
