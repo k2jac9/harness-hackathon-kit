@@ -47,6 +47,10 @@ impl SupervisedProcessResult {
             .stdout
             .observed_bytes
             .saturating_add(self.stderr.observed_bytes);
+        let stdout_truncated = self.stdout.observed_bytes > self.stdout.bytes.len() as u64;
+        let stderr_truncated = self.stderr.observed_bytes > self.stderr.bytes.len() as u64;
+        let stdout_hex = encode_hex(&self.stdout.bytes);
+        let stderr_hex = encode_hex(&self.stderr.bytes);
         let snapshot = self.cgroup_snapshot;
         let memory_limit_exceeded = snapshot
             .as_ref()
@@ -66,6 +70,10 @@ impl SupervisedProcessResult {
         Ok(ExecutionResult {
             execution_id,
             exit_code: self.exit_code,
+            stdout_hex,
+            stderr_hex,
+            stdout_truncated,
+            stderr_truncated,
             measurements,
         })
     }
@@ -177,6 +185,16 @@ fn expected_execution_digest(execution_id: &str) -> String {
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect()
+}
+
+fn encode_hex(bytes: &[u8]) -> String {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let mut output = String::with_capacity(bytes.len().saturating_mul(2));
+    for byte in bytes {
+        output.push(DIGITS[(byte >> 4) as usize] as char);
+        output.push(DIGITS[(byte & 0x0f) as usize] as char);
+    }
+    output
 }
 
 pub fn execute(
@@ -555,6 +573,34 @@ mod tests {
         assert_eq!(execution.measurements.cpu_usage_usec, Some(900));
         assert_eq!(execution.measurements.oom_kill_events, Some(1));
         assert!(execution.measurements.memory_limit_exceeded);
+    }
+
+    #[test]
+    fn execution_result_preserves_bounded_streams_and_truncation_flags() {
+        let result = SupervisedProcessResult {
+            exit_code: Some(0),
+            stdout: CapturedStream {
+                bytes: b"hello".to_vec(),
+                observed_bytes: 10,
+            },
+            stderr: CapturedStream {
+                bytes: b"warn".to_vec(),
+                observed_bytes: 4,
+            },
+            wall_time_ms: 15,
+            timed_out: false,
+            output_limit_exceeded: true,
+            container_termination_confirmed: true,
+            cgroup_snapshot: None,
+        }
+        .into_execution_result("output-test".into())
+        .unwrap();
+
+        assert_eq!(result.stdout_hex, "68656c6c6f");
+        assert_eq!(result.stderr_hex, "7761726e");
+        assert!(result.stdout_truncated);
+        assert!(!result.stderr_truncated);
+        assert_eq!(result.measurements.output_bytes, 14);
     }
 
     #[test]
