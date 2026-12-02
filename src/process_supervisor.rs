@@ -1,7 +1,7 @@
 use crate::{
     cgroup_discovery, cgroup_v2,
     cgroup_v2::CgroupV2Snapshot,
-    execution_runner::RunnerError,
+    execution_runner::{ExecutionMeasurements, ExecutionResult, RunnerError},
     output_capture::{capture_stream, CapturedStream, OutputBudget},
     podman_runsc::PodmanRunscPlan,
 };
@@ -27,6 +27,40 @@ pub struct SupervisedProcessResult {
     /// Last successfully sampled kernel snapshot. None means the short-lived
     /// container exited before a readable cgroup could be observed.
     pub cgroup_snapshot: Option<CgroupV2Snapshot>,
+}
+
+impl SupervisedProcessResult {
+    /// Convert the process and kernel observations into the stable execution
+    /// result contract. Missing cgroup data remains None, never a fabricated 0.
+    pub fn into_execution_result(self, execution_id: String) -> Result<ExecutionResult, RunnerError> {
+        if !self.container_termination_confirmed {
+            return Err(RunnerError::Backend(
+                "cannot finalize execution while container termination is unresolved".into(),
+            ));
+        }
+        let output_bytes = self.stdout.observed_bytes.saturating_add(self.stderr.observed_bytes);
+        let snapshot = self.cgroup_snapshot;
+        let memory_limit_exceeded = snapshot.as_ref().is_some_and(|sample| {
+            sample.memory_limit_events > 0 || sample.oom_kill_events > 0
+        });
+        let measurements = ExecutionMeasurements {
+            wall_time_ms: self.wall_time_ms,
+            peak_memory_bytes: snapshot.as_ref().map(|sample| sample.memory_peak_bytes),
+            process_count: snapshot.as_ref().map(|sample| {
+                sample.process_count_peak.min(u32::MAX as u64) as u32
+            }),
+            cpu_usage_usec: snapshot.as_ref().map(|sample| sample.cpu_usage_usec),
+            oom_kill_events: snapshot.as_ref().map(|sample| sample.oom_kill_events),
+            output_bytes,
+            timed_out: self.timed_out,
+            memory_limit_exceeded,
+        };
+        Ok(ExecutionResult {
+            execution_id,
+            exit_code: self.exit_code,
+            measurements,
+        })
+    }
 }
 
 pub fn execute(
