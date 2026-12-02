@@ -1,8 +1,8 @@
-use crate::podman_runsc;
+use crate::{host_preflight, podman_runsc};
 use std::{
     fs,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Command,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,12 +45,11 @@ pub fn discover(podman: &Path, container_name: &str) -> Result<PathBuf, Discover
     }
     let mut command = Command::new(podman);
     podman_runsc::sanitize_podman_command(&mut command);
-    let output = command
+    command
         .arg("--remote=false")
-        .args(["inspect", "--format", "{{.State.Pid}}", container_name])
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|error| DiscoveryError::Command(error.to_string()))?;
+        .args(["inspect", "--format", "{{.State.Pid}}", container_name]);
+    let output = host_preflight::bounded_output(&mut command, 4096)
+        .map_err(DiscoveryError::Command)?;
     if !output.status.success() {
         return Err(DiscoveryError::Command(
             String::from_utf8_lossy(&output.stderr).trim().into(),
