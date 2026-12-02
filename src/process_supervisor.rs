@@ -692,7 +692,7 @@ mod tests {
         permissions.set_mode(0o700);
         std::fs::set_permissions(&script, permissions).unwrap();
 
-        let mut launch = plan(
+        let launch = plan(
             script.to_str().unwrap(),
             &["--env=HARNESS_ARENA_UNTRUSTED_TEST_ENV=container-only"],
         );
