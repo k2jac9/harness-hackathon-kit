@@ -356,10 +356,7 @@ mod tests {
         assert_eq!(report.reconciled, 1);
         assert_eq!(report.already_absent, 1);
         assert!(report.unresolved.is_empty());
-        assert_eq!(
-            admin.removed.lock().unwrap().as_slice(),
-            &["a".repeat(64)]
-        );
+        assert_eq!(admin.removed.lock().unwrap().as_slice(), &["a".repeat(64)]);
         assert!(admin
             .existing
             .lock()
