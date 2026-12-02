@@ -219,7 +219,7 @@ fn bounded_output_with_timeout(
             Ok(Some(status)) => {
                 kill_process_group(child.id());
                 break status;
-            },
+            }
             Ok(None) if started.elapsed() < timeout => {
                 thread::sleep(Duration::from_millis(10));
             }
