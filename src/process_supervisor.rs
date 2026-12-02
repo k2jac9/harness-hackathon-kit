@@ -191,9 +191,10 @@ pub fn execute(
     }
 
     let mut command = Command::new(&plan.executable);
+    podman_runsc::sanitize_podman_command(&mut command);
     command
+        .arg("--remote=false")
         .args(&plan.args)
-        .envs(plan.environment.iter().cloned())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -328,9 +329,11 @@ struct InspectedContainer {
 const MAX_PODMAN_INSPECT_BYTES: usize = 512;
 
 fn run_podman_bounded(plan: &PodmanRunscPlan, args: &[&str]) -> Result<(i32, Vec<u8>), String> {
-    let mut child = Command::new(&plan.executable)
+    let mut command = Command::new(&plan.executable);
+    podman_runsc::sanitize_podman_command(&mut command);
+    let mut child = command
+        .arg("--remote=false")
         .args(args)
-        .envs(plan.environment.iter().cloned())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
