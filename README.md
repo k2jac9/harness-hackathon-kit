@@ -4,6 +4,8 @@ A clean-room starter kit for coding-agent competitions and rapid software delive
 
 This repository is intentionally generic. It demonstrates disciplined engineering practices without containing private agent prompts, orchestration logic, proprietary memory systems, internal benchmarks, datasets, or research implementations.
 
+**Licensing:** No open-source license has been selected or granted yet. Public visibility does not grant permission to reuse, redistribute, or publish derivative works. See [docs/LICENSING.md](docs/LICENSING.md) before contributing or incorporating this code elsewhere.
+
 ## Quick start
 
 Requirements: stable Rust toolchain, Git, and (optionally) Docker.
