@@ -71,13 +71,36 @@ pub struct ExecutionRegistry {
 impl ExecutionRegistry {
     pub fn open(path: impl AsRef<Path>) -> Result<Self, String> {
         let path = path.as_ref().to_path_buf();
-        if let Some(parent) = path
+        let parent = path
             .parent()
             .filter(|parent| !parent.as_os_str().is_empty())
-        {
-            std::fs::create_dir_all(parent)
-                .map_err(|error| format!("{}: {error}", parent.display()))?;
+            .unwrap_or_else(|| Path::new("."));
+        std::fs::create_dir_all(parent)
+            .map_err(|error| format!("{}: {error}", parent.display()))?;
+        let parent_metadata = std::fs::symlink_metadata(parent)
+            .map_err(|error| format!("inspect execution registry directory: {error}"))?;
+        if parent_metadata.file_type().is_symlink() || !parent_metadata.is_dir() {
+            return Err("execution registry parent must be a real directory, not a symlink".into());
         }
+        let canonical_parent = parent
+            .canonicalize()
+            .map_err(|error| format!("resolve execution registry directory: {error}"))?;
+        let canonical_parent_metadata = std::fs::metadata(&canonical_parent)
+            .map_err(|error| format!("inspect canonical registry directory: {error}"))?;
+        let directory_mode = canonical_parent_metadata.mode();
+        // A sticky shared directory (for example /tmp) is safe for per-user
+        // mode-0600 files; a non-sticky group/world-writable parent is not.
+        if directory_mode & 0o022 != 0 && directory_mode & 0o1000 == 0 {
+            return Err(
+                "execution registry parent must not be shared-writable without the sticky bit"
+                    .into(),
+            );
+        }
+        let file_name = path
+            .file_name()
+            .ok_or_else(|| "execution registry path must name a file".to_string())?;
+        let path = canonical_parent.join(file_name);
+
         let mut database_options = OpenOptions::new();
         database_options
             .read(true)
@@ -619,6 +642,24 @@ mod tests {
             std::os::unix::fs::symlink(&target, &link).unwrap();
             assert!(ExecutionRegistry::open(&link).is_err());
         }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn registry_rejects_symlink_parent_directory() {
+        let root = std::env::temp_dir().join(format!(
+            "harness-registry-parent-{}-{}",
+            std::process::id(),
+            NEXT_ID.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let real = root.join("real");
+        std::fs::create_dir_all(&real).unwrap();
+        let link = root.join("linked");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        assert!(ExecutionRegistry::open(link.join("executions.sqlite")).is_err());
+        assert!(!real.join("executions.sqlite").exists());
         std::fs::remove_dir_all(root).unwrap();
     }
 
