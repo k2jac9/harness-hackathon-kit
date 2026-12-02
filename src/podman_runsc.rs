@@ -293,7 +293,7 @@ mod tests {
         command
             .args([
                 "-c",
-                "printf '%s\n' "${CONTAINER_HOST-unset}" "${DOCKER_HOST-unset}" "${CONTAINERS_CONF-unset}"",
+                "printf '%s\n' \"${CONTAINER_HOST-unset}\" \"${DOCKER_HOST-unset}\" \"${CONTAINERS_CONF-unset}\"",
             ])
             .env("CONTAINER_HOST", "tcp://untrusted.example")
             .env("DOCKER_HOST", "unix:///tmp/remote.sock")
