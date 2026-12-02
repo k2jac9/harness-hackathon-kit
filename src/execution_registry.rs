@@ -442,6 +442,46 @@ mod tests {
     }
 
     #[test]
+    fn migrates_existing_registry_without_owner_pid_column() {
+        let path = std::env::temp_dir().join(format!(
+            "harness-execution-legacy-{}-{}.sqlite",
+            std::process::id(),
+            NEXT_ID.fetch_add(1, Ordering::Relaxed)
+        ));
+        {
+            let connection = Connection::open(&path).unwrap();
+            connection
+                .execute_batch(
+                    "CREATE TABLE executions (
+                        execution_id TEXT PRIMARY KEY,
+                        container_name TEXT NOT NULL UNIQUE,
+                        state TEXT NOT NULL,
+                        created_at_ms INTEGER NOT NULL,
+                        updated_at_ms INTEGER NOT NULL,
+                        exit_code INTEGER,
+                        failure_reason TEXT
+                    );",
+                )
+                .unwrap();
+            connection
+                .execute(
+                    "INSERT INTO executions (
+                        execution_id, container_name, state, created_at_ms, updated_at_ms
+                     ) VALUES (?1, ?2, 'running', 1, 2)",
+                    params!["legacy-exec", container_name("legacy-exec")],
+                )
+                .unwrap();
+        }
+
+        let registry = ExecutionRegistry::open(&path).unwrap();
+        let migrated = registry.get("legacy-exec").unwrap().unwrap();
+        assert_eq!(migrated.state, ExecutionState::Running);
+        assert_eq!(migrated.owner_pid, 0);
+        assert_eq!(registry.unresolved().unwrap().len(), 1);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
     fn registry_survives_reopen() {
         let path = std::env::temp_dir().join(format!(
             "harness-execution-reopen-{}-{}.sqlite",
